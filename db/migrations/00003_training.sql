@@ -1,0 +1,12 @@
+-- +goose Up
+ALTER TABLE captures ADD COLUMN model_output_json TEXT;
+ALTER TABLE captures ADD COLUMN user_edited INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE captures ADD COLUMN training_exported INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE captures ADD COLUMN training_excluded INTEGER NOT NULL DEFAULT 0;
+
+ALTER TABLE tasks ADD COLUMN source_quote TEXT NOT NULL DEFAULT '';
+ALTER TABLE tasks ADD COLUMN time_phrase TEXT NOT NULL DEFAULT '';
+ALTER TABLE tasks ADD COLUMN user_edited INTEGER NOT NULL DEFAULT 0;
+
+-- +goose Down
+SELECT 1;

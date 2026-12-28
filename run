@@ -1,0 +1,418 @@
+#!/usr/bin/env bash
+# Bootstrap, develop, build, install, and test task-app.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")" && pwd)"
+cd "$ROOT"
+
+GO_VERSION="1.27.5"
+WAILS_VERSION="v3.2.0"
+SQLC_VERSION="v1.32.0"
+GOOSE_VERSION="v3.30.2"
+TASK_VERSION="v3.55.0"
+
+GO_ROOT="${HOME}/.local/go"
+GOBIN_DIR="${HOME}/go/bin"
+LOCAL_BIN="${HOME}/.local/bin"
+
+ORIGINAL_PATH="${PATH}"
+export PATH="/opt/homebrew/bin:/usr/local/bin:${GO_ROOT}/bin:${GOBIN_DIR}:${LOCAL_BIN}:${PATH}"
+export GOTOOLCHAIN=local
+
+log() { printf 'task-app: %s\n' "$*"; }
+die() { printf 'task-app: %s\n' "$*" >&2; exit 1; }
+
+need_cmd() {
+  command -v "$1" >/dev/null 2>&1
+}
+
+os_name() {
+  uname -s | tr '[:upper:]' '[:lower:]'
+}
+
+arch_name() {
+  case "$(uname -m)" in
+    arm64|aarch64) echo arm64 ;;
+    x86_64|amd64) echo amd64 ;;
+    *) die "unsupported architecture: $(uname -m)" ;;
+  esac
+}
+
+go_os() {
+  case "$(os_name)" in
+    darwin) echo darwin ;;
+    linux) echo linux ;;
+    *) die "unsupported OS: $(uname -s)" ;;
+  esac
+}
+
+sha256_file() {
+  if need_cmd shasum; then
+    shasum -a 256 "$1" | awk '{print $1}'
+  elif need_cmd sha256sum; then
+    sha256sum "$1" | awk '{print $1}'
+  else
+    die "need shasum or sha256sum to verify the Go tarball"
+  fi
+}
+
+go_version_ok() {
+  need_cmd go || return 1
+  local ver
+  ver="$(go env GOVERSION 2>/dev/null || true)"
+  ver="${ver#go}"
+  [[ -n "$ver" ]] || return 1
+  local major minor
+  IFS=. read -r major minor _ <<<"$ver"
+  [[ "$major" -gt 1 ]] && return 0
+  [[ "$major" -eq 1 && "$minor" -ge 26 ]]
+}
+
+install_go() {
+  if go_version_ok; then
+    return 0
+  fi
+
+  local os arch filename url json sha tmp
+  os="$(go_os)"
+  arch="$(arch_name)"
+  filename="go${GO_VERSION}.${os}-${arch}.tar.gz"
+  url="https://go.dev/dl/${filename}"
+  json="$(curl -fsSL 'https://go.dev/dl/?mode=json')"
+  sha="$(printf '%s' "$json" | python3 -c '
+import json, sys
+filename = sys.argv[1]
+data = json.load(sys.stdin)
+for rel in data:
+    for f in rel.get("files", []):
+        if f.get("filename") == filename and f.get("kind") == "archive":
+            print(f["sha256"])
+            raise SystemExit(0)
+raise SystemExit("checksum not found for " + filename)
+' "$filename")"
+
+  log "installing Go ${GO_VERSION} into ${GO_ROOT}"
+  tmp="$(mktemp -d)"
+  curl -fsSL "$url" -o "${tmp}/${filename}"
+  local got
+  got="$(sha256_file "${tmp}/${filename}")"
+  [[ "$got" == "$sha" ]] || die "Go tarball checksum mismatch"
+  rm -rf "${GO_ROOT}"
+  mkdir -p "${HOME}/.local"
+  tar -C "${HOME}/.local" -xzf "${tmp}/${filename}"
+  rm -rf "$tmp"
+  export PATH="${GO_ROOT}/bin:${PATH}"
+  go_version_ok || die "Go ${GO_VERSION} install failed"
+}
+
+install_cli() {
+  local bin="$1" module="$2"
+  if need_cmd "$bin"; then
+    return 0
+  fi
+  log "installing ${bin}"
+  GOBIN="${GOBIN_DIR}" go install "$module"
+  need_cmd "$bin" || die "${bin} install failed; add ${GOBIN_DIR} to PATH"
+}
+
+linux_deps_ok() {
+  [[ "$(os_name)" == "linux" ]] || return 0
+  local missing=()
+  need_cmd gcc || missing+=("gcc")
+  need_cmd pkg-config || missing+=("pkg-config")
+  if need_cmd pkg-config; then
+    pkg-config --exists gtk4 || missing+=("gtk4")
+    pkg-config --exists webkitgtk-6.0 || missing+=("webkitgtk-6.0")
+  fi
+  if ((${#missing[@]})); then
+    cat >&2 <<'EOF'
+task-app: Linux needs GTK4 and WebKitGTK 6.0 development packages.
+
+  Debian/Ubuntu 24.04+:
+    sudo apt install build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev
+
+  Fedora:
+    sudo dnf install gcc pkg-config gtk4-devel webkitgtk6.0-devel
+
+  Arch:
+    sudo pacman -S base-devel gtk4 webkitgtk-6.0
+EOF
+    die "missing Linux build dependencies: ${missing[*]}"
+  fi
+}
+
+ensure_node() {
+  need_cmd node || die "Node 22+ is required"
+  need_cmd npm || die "npm is required"
+  local major
+  major="$(node -p 'process.versions.node.split(".")[0]')"
+  [[ "$major" -ge 22 ]] || die "Node 22+ is required (found $(node --version))"
+}
+
+LLM_MODEL="gemma-4-E2B-it-qat"
+LLM_ENDPOINT="http://127.0.0.1:8080"
+
+models_dir() {
+  if [[ "$(os_name)" == "darwin" ]]; then
+    echo "${HOME}/Library/Application Support/task-app/models"
+  else
+    echo "${XDG_DATA_HOME:-${HOME}/.local/share}/task-app/models"
+  fi
+}
+
+find_gguf() {
+  local dir preferred
+  dir="$(models_dir)"
+  [[ -d "$dir" ]] || return 1
+  preferred="$(find "$dir" -type f -name '*gemma-4-E2B-it-qat*.gguf' | head -n 1)"
+  if [[ -n "$preferred" ]]; then
+    echo "$preferred"
+    return 0
+  fi
+  find "$dir" -type f -name '*.gguf' | head -n 1
+}
+
+ensure_homebrew() {
+  if need_cmd brew; then
+    return 0
+  fi
+  if [[ -x /opt/homebrew/bin/brew ]]; then
+    eval "$(/opt/homebrew/bin/brew shellenv)"
+    return 0
+  fi
+  if [[ -x /usr/local/bin/brew ]]; then
+    eval "$(/usr/local/bin/brew shellenv)"
+    return 0
+  fi
+  return 1
+}
+
+install_llama_server() {
+  if need_cmd llama-server; then
+    return 0
+  fi
+  if [[ "$(os_name)" == "darwin" ]]; then
+    if ! ensure_homebrew; then
+      log "installing Homebrew so llama.cpp can be installed"
+      NONINTERACTIVE=1 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+      ensure_homebrew || die "Homebrew install failed; install Homebrew, then rerun ./run"
+    fi
+    log "installing llama.cpp"
+    brew install llama.cpp
+  elif [[ "$(os_name)" == "linux" ]]; then
+    if ensure_homebrew; then
+      log "installing llama.cpp"
+      brew install llama.cpp
+    else
+      cat >&2 <<'EOF'
+task-app: llama-server is missing.
+Install the official llama.cpp release from:
+  https://github.com/ggml-org/llama.cpp/releases
+Then put llama-server on PATH and rerun ./run.
+EOF
+      die "llama-server is required"
+    fi
+  fi
+  need_cmd llama-server || die "llama-server install failed"
+  llama-server --version
+}
+
+llm_status() {
+  local version model endpoint
+  if need_cmd llama-server; then
+    version="$(llama-server --version 2>&1 | head -n 1)"
+    log "llama-server: installed (${version})"
+  else
+    log "llama-server: missing"
+  fi
+  model="$(find_gguf || true)"
+  if [[ -n "$model" ]]; then
+    log "gguf model: present (${model})"
+  else
+    log "gguf model: missing in $(models_dir)"
+  fi
+  endpoint="$(curl -fsS --max-time 0.3 "${LLM_ENDPOINT}/v1/models" 2>/dev/null || true)"
+  if [[ "$endpoint" == *"$LLM_MODEL"* ]]; then
+    log "llm endpoint: serving ${LLM_MODEL} at ${LLM_ENDPOINT}"
+  elif [[ -n "$endpoint" ]]; then
+    log "llm endpoint: reachable, but ${LLM_MODEL} is not loaded"
+  else
+    log "llm endpoint: ${LLM_ENDPOINT}/v1/models is unreachable"
+  fi
+}
+
+cmd_llm_serve() {
+  local model
+  install_llama_server
+  model="$(find_gguf || true)"
+  if [[ -z "$model" ]]; then
+    die "no GGUF in $(models_dir); download unsloth/gemma-4-E2B-it-qat-GGUF later"
+  fi
+  exec llama-server -m "$model" --host 127.0.0.1 --port 8080 --alias "$LLM_MODEL" -c 4096 --jinja --reasoning off --chat-template-kwargs '{"enable_thinking":false}'
+}
+
+bootstrap() {
+  mkdir -p "${GOBIN_DIR}" "${LOCAL_BIN}" "$(models_dir)"
+  install_go
+  linux_deps_ok
+  ensure_node
+  install_cli wails3 "github.com/wailsapp/wails/v3/cmd/wails3@${WAILS_VERSION}"
+  install_cli sqlc "github.com/sqlc-dev/sqlc/cmd/sqlc@${SQLC_VERSION}"
+  install_cli goose "github.com/pressly/goose/v3/cmd/goose@${GOOSE_VERSION}"
+  install_cli task "github.com/go-task/task/v3/cmd/task@${TASK_VERSION}"
+  install_llama_server
+}
+
+frontend_install() {
+  if [[ ! -d frontend/node_modules ]]; then
+    log "installing frontend dependencies"
+    npm --prefix frontend install
+  fi
+}
+
+ensure_project() {
+  [[ -f go.mod && -d frontend ]] || die "project is not scaffolded yet"
+}
+
+cmd_dev() {
+  bootstrap
+  ensure_project
+  frontend_install
+  llm_status
+  task gen
+  exec wails3 dev
+}
+
+cmd_build() {
+  bootstrap
+  ensure_project
+  frontend_install
+  task gen
+  wails3 build
+  if [[ "$(os_name)" == "darwin" ]]; then
+    wails3 package GOOS=darwin
+    mkdir -p bin/task-app.app/Contents/PlugIns
+    codesign --force --deep -s - bin/task-app.app
+  fi
+}
+
+stop_running_app() {
+  if [[ "$(os_name)" == "darwin" ]]; then
+    osascript -e 'tell application "task-app" to quit' >/dev/null 2>&1 || true
+  fi
+  pkill -f '/task-app.app/Contents/MacOS/task-app' >/dev/null 2>&1 || true
+  pkill -x task-app >/dev/null 2>&1 || true
+  sleep 0.4
+}
+
+path_has_local_bin() {
+  case ":${ORIGINAL_PATH}:" in
+    *":${LOCAL_BIN}:"*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+launch_installed_app() {
+  if [[ "$(os_name)" == "darwin" ]]; then
+    open "${HOME}/Applications/task-app.app"
+  else
+    nohup "${LOCAL_BIN}/task-app" >/dev/null 2>&1 &
+  fi
+}
+
+cmd_install() {
+  cmd_build
+  stop_running_app
+  mkdir -p "${LOCAL_BIN}"
+  if [[ "$(os_name)" == "darwin" ]]; then
+    mkdir -p "${HOME}/Applications"
+    rm -rf "${HOME}/Applications/task-app.app"
+    cp -R bin/task-app.app "${HOME}/Applications/task-app.app"
+    codesign --force --deep -s - "${HOME}/Applications/task-app.app"
+    /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "${HOME}/Applications/task-app.app" >/dev/null 2>&1 || true
+    touch "${HOME}/Applications/task-app.app"
+    killall Dock >/dev/null 2>&1 || true
+    ln -sfn "${HOME}/Applications/task-app.app/Contents/MacOS/task-app" "${LOCAL_BIN}/task-app"
+    log "installed ${HOME}/Applications/task-app.app"
+  else
+    local bin=""
+    if [[ -x bin/task-app ]]; then
+      bin="bin/task-app"
+    elif [[ -x bin/task-app.bin ]]; then
+      bin="bin/task-app.bin"
+    else
+      die "built Linux binary not found in bin/"
+    fi
+    install -m 0755 "$bin" "${LOCAL_BIN}/task-app"
+    mkdir -p "${HOME}/.local/share/applications"
+    cat > "${HOME}/.local/share/applications/task-app.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=task-app
+Comment=Local task capture
+Exec=${LOCAL_BIN}/task-app
+Terminal=false
+Categories=Utility;
+EOF
+    log "installed ${LOCAL_BIN}/task-app"
+  fi
+
+  launch_installed_app
+  llm_status
+  log "opened task-app"
+  if path_has_local_bin; then
+    log "CLI ready: task-app add \"buy coffee beans\""
+  else
+    log "add ${LOCAL_BIN} to PATH, then run: task-app add \"buy coffee beans\""
+    log "export PATH=\"${LOCAL_BIN}:\$PATH\""
+  fi
+}
+
+cmd_test() {
+  bootstrap
+  ensure_project
+  frontend_install
+  llm_status
+  task check
+}
+
+cmd_doctor() {
+  bootstrap
+  wails3 doctor
+}
+
+cmd_status() {
+  bootstrap
+  llm_status
+}
+
+usage() {
+  cat <<'EOF'
+usage: ./run [dev|build|install|test|doctor|status|llm-serve]
+
+  ./run install    build, install, and open task-app
+  ./run            live development app
+  ./run build      production binary / task-app.app
+  ./run test       generate, vet, race tests, frontend check
+  ./run doctor     verify the local Wails toolchain
+  ./run status     report llama-server, GGUF, and endpoint readiness
+  ./run llm-serve  start llama-server with the local Gemma GGUF
+EOF
+}
+
+main() {
+  local verb="${1:-dev}"
+  case "$verb" in
+    dev) cmd_dev ;;
+    build) cmd_build ;;
+    install) cmd_install ;;
+    test) cmd_test ;;
+    doctor) cmd_doctor ;;
+    status) cmd_status ;;
+    llm-serve) cmd_llm_serve ;;
+    -h|--help|help) usage ;;
+    *) usage; exit 1 ;;
+  esac
+}
+
+main "$@"

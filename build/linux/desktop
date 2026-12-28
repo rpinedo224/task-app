@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Name=task-app
+Comment=A task-app application
+# The Exec line includes %u to pass the URL to the application
+Exec=/usr/local/bin/task-app %u
+Terminal=false
+Type=Application
+Icon=task-app
+Categories=Utility;
+StartupWMClass=task-app
+
+ 
