@@ -293,6 +293,7 @@ cmd_build() {
     wails3 package GOOS=darwin
     mkdir -p bin/task-app.app/Contents/PlugIns
     codesign --force --deep -s - bin/task-app.app
+    bash macos/widget/build.sh bin/task-app.app
   fi
 }
 
@@ -329,7 +330,10 @@ cmd_install() {
     rm -rf "${HOME}/Applications/task-app.app"
     cp -R bin/task-app.app "${HOME}/Applications/task-app.app"
     codesign --force --deep -s - "${HOME}/Applications/task-app.app"
+    bash macos/widget/build.sh "${HOME}/Applications/task-app.app"
     /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "${HOME}/Applications/task-app.app" >/dev/null 2>&1 || true
+    pluginkit -a "${HOME}/Applications/task-app.app/Contents/PlugIns/TaskAppWidget.appex" >/dev/null 2>&1 || true
+    killall TaskAppWidget >/dev/null 2>&1 || true
     touch "${HOME}/Applications/task-app.app"
     killall Dock >/dev/null 2>&1 || true
     ln -sfn "${HOME}/Applications/task-app.app/Contents/MacOS/task-app" "${LOCAL_BIN}/task-app"
@@ -358,6 +362,9 @@ EOF
   fi
 
   launch_installed_app
+  if [[ "$(os_name)" == "darwin" && -x "${HOME}/Applications/task-app.app/Contents/MacOS/reload-widget" ]]; then
+    "${HOME}/Applications/task-app.app/Contents/MacOS/reload-widget" >/dev/null 2>&1 || true
+  fi
   llm_status
   log "opened task-app"
   if path_has_local_bin; then

@@ -8,5 +8,6 @@ export {
 
 export type {
     Board,
+    CalendarSetup,
     TaskEdit
 } from "./models.js";

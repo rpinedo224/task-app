@@ -20,6 +20,11 @@ const dismissCapture = vi.fn();
 const deleteState = vi.fn();
 const setSize = vi.fn();
 const setMinSize = vi.fn();
+const setPosition = vi.fn();
+const windowPosition = { x: 793, y: 170 };
+const windowScreen = {
+  WorkArea: { X: 0, Y: 33, Width: 1728, Height: 994 },
+};
 
 vi.mock("@wailsio/runtime", () => ({
   Events: {
@@ -27,8 +32,12 @@ vi.mock("@wailsio/runtime", () => ({
   },
   Window: {
     Size: async () => ({ width: 880, height: 680 }),
+    Position: async () => windowPosition,
+    GetScreen: async () => windowScreen,
     SetSize: (...args: unknown[]) => setSize(...args),
     SetMinSize: (...args: unknown[]) => setMinSize(...args),
+    SetPosition: (...args: unknown[]) => setPosition(...args),
+    SetBackgroundColour: async () => {},
     IsMaximised: async () => false,
   },
 }));
@@ -49,6 +58,27 @@ vi.mock("../bindings/task-app/internal/service", () => ({
     RetryCapture: (id: string) => retryCapture(id),
     DismissCapture: (id: string) => dismissCapture(id),
     DeleteState: (id: string) => deleteState(id),
+    CalendarStatus: async () => ({
+      supported: true,
+      status: "full",
+      calendars: [{ id: "cal-home", title: "Home", source: "iCloud" }],
+      selected_id: "cal-home",
+      default_id: "cal-home",
+    }),
+    RequestCalendarAccess: async () => ({
+      supported: true,
+      status: "full",
+      calendars: [{ id: "cal-home", title: "Home", source: "iCloud" }],
+      selected_id: "cal-home",
+      default_id: "cal-home",
+    }),
+    SetCalendarID: async (id: string) => ({
+      supported: true,
+      status: "full",
+      calendars: [{ id: "cal-home", title: "Home", source: "iCloud" }],
+      selected_id: id,
+      default_id: "cal-home",
+    }),
   },
 }));
 
@@ -166,7 +196,8 @@ describe("MainView", () => {
     expect(container.querySelector(".compose")).not.toBeNull();
     expect(container.querySelector(".stack")).not.toBeNull();
     expect(container.querySelector(".tasks")).not.toBeNull();
-    expect(container.querySelector(".compose")?.contains(screen.getByRole("button", { name: "Edit states" }))).toBe(true);
+    expect(screen.getByRole("button", { name: "Menu" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Edit states" })).toBeNull();
     expect(container.querySelector(".tasks .tasks-head .toolbar .daybar")).not.toBeNull();
     expect(container.querySelector(".tasks .tasks-body")).not.toBeNull();
     expect(input).toHaveAttribute("rows", "3");
@@ -176,10 +207,12 @@ describe("MainView", () => {
   it("keeps a fixed compose column when the panel opens", async () => {
     const user = userEvent.setup();
     const { container } = render(MainView);
-    await user.click(await screen.findByRole("button", { name: "Edit states" }));
+    await user.click(await screen.findByRole("button", { name: "Menu" }));
+    await user.click(screen.getByRole("button", { name: "Edit states" }));
     expect(container.querySelector("main")?.className).toContain("wide");
     expect(setSize).toHaveBeenCalledWith(1200, 680);
     expect(setMinSize).toHaveBeenCalledWith(1080, 480);
+    expect(setPosition).toHaveBeenCalledWith(528, 170);
   });
 
   it("groups today's tasks under states", async () => {
@@ -243,7 +276,10 @@ describe("MainView", () => {
   it("opens the states menu with an in-row add field and an X close", async () => {
     const user = userEvent.setup();
     render(MainView);
-    await user.click(await screen.findByRole("button", { name: "Edit states" }));
+    await user.click(await screen.findByRole("button", { name: "Menu" }));
+    expect(screen.getByRole("button", { name: "Edit states" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Calendar" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Edit states" }));
     expect(screen.getByText("Not started")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
     const head = document.querySelector(".states-head");
@@ -255,12 +291,22 @@ describe("MainView", () => {
     expect(screen.queryByRole("button", { name: "Close states" })).toBeNull();
   });
 
-  it("shows queued captures and recently added on the left", async () => {
+  it("opens calendar setup from the hamburger menu", async () => {
+    const user = userEvent.setup();
+    render(MainView);
+    await user.click(await screen.findByRole("button", { name: "Menu" }));
+    await user.click(screen.getByRole("button", { name: "Calendar" }));
+    expect(await screen.findByRole("button", { name: "Close calendar" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Send events to")).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Home · iCloud" })).toBeInTheDocument();
+  });
+
+  it("hides in-progress captures and still shows recently added", async () => {
     listBoard.mockResolvedValue(board([task("buy milk")], [pendingCapture("buy milk and call mom")]));
     render(MainView);
-    expect(await screen.findByText("In progress")).toBeInTheDocument();
-    expect(screen.getByText("Unpacking brain dump...")).toBeInTheDocument();
-    expect(screen.getByText("Recently Added")).toBeInTheDocument();
+    expect(await screen.findByText("Recently Added")).toBeInTheDocument();
+    expect(screen.queryByText("In progress")).toBeNull();
+    expect(screen.queryByText("Unpacking brain dump...")).toBeNull();
   });
 
   it("retries and edits a failed capture", async () => {
@@ -311,6 +357,7 @@ describe("MainView", () => {
     render(MainView);
     await user.click(await screen.findByRole("button", { name: "Edit task" }));
     await user.type(screen.getByLabelText("Name"), " now");
+    await user.click(screen.getByRole("button", { name: "Menu" }));
     await user.click(screen.getByRole("button", { name: "Edit states" }));
     expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Close states" })).toBeNull();
@@ -319,7 +366,8 @@ describe("MainView", () => {
   it("does not offer delete on locked states", async () => {
     const user = userEvent.setup();
     render(MainView);
-    await user.click(await screen.findByRole("button", { name: "Edit states" }));
+    await user.click(await screen.findByRole("button", { name: "Menu" }));
+    await user.click(screen.getByRole("button", { name: "Edit states" }));
     expect(screen.getByRole("button", { name: "Delete state" })).toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: "Delete state" })).toHaveLength(1);
   });
@@ -337,7 +385,8 @@ describe("MainView", () => {
   it("reorders states only from the grip and clamps locked boundaries", async () => {
     const user = userEvent.setup();
     const { container } = render(MainView);
-    await user.click(await screen.findByRole("button", { name: "Edit states" }));
+    await user.click(await screen.findByRole("button", { name: "Menu" }));
+    await user.click(screen.getByRole("button", { name: "Edit states" }));
     expect(screen.queryByText("drag the handle to reorder")).toBeNull();
     const rows = [...container.querySelectorAll(".state-row")] as HTMLElement[];
     expect(rows).toHaveLength(3);

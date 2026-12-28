@@ -6,12 +6,9 @@ import (
 	"fmt"
 	"log"
 	"log/slog"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -103,6 +100,9 @@ func runGUI() error {
 		_ = st.Close()
 		return err
 	}
+	if err := store.WriteWidgetSnapshot(context.Background(), st.ReadQ, paths.SnapshotFile); err != nil {
+		slog.Error("write widget snapshot", "err", err)
+	}
 	svc := service.NewTaskService(st, parser, paths.SnapshotFile, paths.BackupDir, paths.ConfigFile, func() {
 		go func() {
 			if err := train.Maybe(context.Background(), st, paths.DataDir, paths.TrainingDir, paths.AdapterDir, scriptDir, runTrainScript); err != nil {
@@ -112,8 +112,6 @@ func runGUI() error {
 	})
 
 	var mainWindow *application.WebviewWindow
-	var captureWindow *application.WebviewWindow
-	var captureFocusGuard atomic.Int64
 
 	app := application.New(application.Options{
 		Name:        displayName,
@@ -131,47 +129,28 @@ func runGUI() error {
 			UniqueID:      "local.task-app",
 			EncryptionKey: key,
 			OnSecondInstanceLaunch: func(data application.SecondInstanceData) {
-				handleLaunchArgs(data.Args, mainWindow, captureWindow, &captureFocusGuard)
+				handleLaunchArgs(data.Args, mainWindow)
 			},
 		},
 	})
 
 	mainWindow = app.Window.NewWithOptions(application.WebviewWindowOptions{
-		Name:      "main",
-		Title:     displayName,
-		Width:     mainWindowWidth,
-		Height:    mainWindowHeight,
-		MinWidth:  mainWindowMinWidth,
-		MinHeight: mainWindowMinHeight,
-		URL:       "/",
+		Name:             "main",
+		Title:            displayName,
+		Width:            mainWindowWidth,
+		Height:           mainWindowHeight,
+		MinWidth:         mainWindowMinWidth,
+		MinHeight:        mainWindowMinHeight,
+		URL:              "/",
+		BackgroundColour: application.NewRGB(10, 10, 10),
 	})
 	hideOnClose(mainWindow)
 
-	captureWindow = app.Window.NewWithOptions(application.WebviewWindowOptions{
-		Name:         "capture",
-		Title:        "Capture",
-		Width:        520,
-		Height:       88,
-		URL:          "/#/capture",
-		Hidden:       true,
-		AlwaysOnTop:  true,
-		Frameless:    true,
-		HideOnEscape: true,
-	})
-	hideOnClose(captureWindow)
-	captureWindow.Hide()
-	captureWindow.OnWindowEvent(events.Common.WindowLostFocus, func(_ *application.WindowEvent) {
-		if time.Now().UnixNano() < captureFocusGuard.Load() {
-			return
-		}
-		captureWindow.Hide()
-	})
-
-	app.Event.OnApplicationEvent(events.Common.ApplicationLaunchedWithUrl, func(e *application.ApplicationEvent) {
-		handleAppURL(e.Context().URL(), mainWindow, captureWindow, &captureFocusGuard)
+	app.Event.OnApplicationEvent(events.Common.ApplicationLaunchedWithUrl, func(_ *application.ApplicationEvent) {
+		showMain(mainWindow)
 	})
 	app.Event.OnApplicationEvent(events.Mac.ApplicationShouldHandleReopen, func(_ *application.ApplicationEvent) {
-		showMain(mainWindow, captureWindow)
+		showMain(mainWindow)
 	})
 
 	tray := app.SystemTray.New()
@@ -179,11 +158,10 @@ func runGUI() error {
 	tray.SetTemplateIcon(trayIcon)
 	tray.SetTooltip(displayName)
 	menu := app.NewMenu()
-	menu.Add("Show").OnClick(func(_ *application.Context) { showMain(mainWindow, captureWindow) })
-	menu.Add("Capture").OnClick(func(_ *application.Context) { showCapture(captureWindow, &captureFocusGuard) })
+	menu.Add("Show").OnClick(func(_ *application.Context) { showMain(mainWindow) })
 	menu.Add("Quit").OnClick(func(_ *application.Context) { app.Quit() })
 	tray.SetMenu(menu)
-	tray.OnClick(func() { showMain(mainWindow, captureWindow) })
+	tray.OnClick(func() { showMain(mainWindow) })
 
 	server, err := ipc.Listen(paths.SocketFile, func(req ipc.Request) ipc.Response {
 		if req.Op != "add" {
@@ -196,7 +174,7 @@ func runGUI() error {
 			return ipc.Response{OK: false, Error: err.Error()}
 		}
 		application.InvokeAsync(func() {
-			showMain(mainWindow, captureWindow)
+			showMain(mainWindow)
 		})
 		return ipc.Response{OK: true, ID: capture.ID}
 	})
@@ -233,29 +211,12 @@ func showWindow(window *application.WebviewWindow) {
 	window.Focus()
 }
 
-func showMain(mainWindow, captureWindow *application.WebviewWindow) {
-	if captureWindow != nil {
-		captureWindow.Hide()
-	}
+func showMain(mainWindow *application.WebviewWindow) {
 	showWindow(mainWindow)
 }
 
-func showCapture(window *application.WebviewWindow, guard *atomic.Int64) {
-	if window == nil {
-		return
-	}
-	guard.Store(time.Now().Add(500 * time.Millisecond).UnixNano())
-	showWindow(window)
-}
-
-func handleLaunchArgs(args []string, mainWindow, captureWindow *application.WebviewWindow, guard *atomic.Int64) {
-	for _, arg := range args {
-		if strings.HasPrefix(arg, "taskapp:") {
-			handleAppURL(arg, mainWindow, captureWindow, guard)
-			return
-		}
-	}
-	showMain(mainWindow, captureWindow)
+func handleLaunchArgs(_ []string, mainWindow *application.WebviewWindow) {
+	showMain(mainWindow)
 }
 
 func extractTrainScripts(dir string) error {
@@ -285,17 +246,3 @@ func runTrainScript(_, _, scriptDir string) error {
 	return cmd.Run()
 }
 
-func handleAppURL(raw string, mainWindow, captureWindow *application.WebviewWindow, guard *atomic.Int64) {
-	u, err := url.Parse(raw)
-	if err != nil {
-		showMain(mainWindow, captureWindow)
-		return
-	}
-	hostPath := strings.Trim(u.Host+u.Path, "/")
-	switch hostPath {
-	case "capture":
-		showCapture(captureWindow, guard)
-	default:
-		showMain(mainWindow, captureWindow)
-	}
-}

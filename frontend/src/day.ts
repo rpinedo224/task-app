@@ -44,8 +44,8 @@ export function visibleOnDay(
   const from = start || today;
   const to = end || from;
   if (done) {
-    const day = finished > to ? finished : to;
-    return selected === day;
+    if (selected >= from && selected <= to) return true;
+    return finished !== "" && selected === finished;
   }
   if (selected >= from && selected <= to) return true;
   return selected === today && to < today;

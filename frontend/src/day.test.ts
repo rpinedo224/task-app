@@ -19,10 +19,13 @@ describe("day helpers", () => {
     expect(visibleOnDay("2026-12-23", "2026-12-23", "", "2026-12-23", "2026-12-25", false)).toBe(true);
   });
 
-  it("places done tasks on the later of end and finished", () => {
+  it("keeps done tasks visible across their date range", () => {
     expect(visibleOnDay("2026-12-26", "2026-12-26", "2026-12-25", "2026-12-26", "2026-12-25", true)).toBe(true);
     expect(visibleOnDay("2026-12-23", "2026-12-23", "2026-12-25", "2026-12-25", "2026-12-25", true)).toBe(true);
     expect(visibleOnDay("2026-12-21", "2026-12-23", "2026-12-22", "2026-12-23", "2026-12-25", true)).toBe(true);
+    expect(visibleOnDay("2026-12-28", "2027-01-01", "2026-12-28", "2026-12-28", "2026-12-28", true)).toBe(true);
+    expect(visibleOnDay("2026-12-28", "2027-01-01", "2026-12-28", "2026-12-30", "2026-12-28", true)).toBe(true);
+    expect(visibleOnDay("2026-12-28", "2027-01-01", "2026-12-28", "2027-01-02", "2026-12-28", true)).toBe(false);
   });
 
   it("shifts calendar days", () => {

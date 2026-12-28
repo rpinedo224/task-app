@@ -163,3 +163,28 @@ func TestSkipDeleteConfirmPersists(t *testing.T) {
 		t.Fatal("expected skip to persist")
 	}
 }
+
+func TestSetCalendarIDPersists(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "task-app.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	svc := NewTaskService(st, llm.StubParser{}, filepath.Join(dir, "widget-snapshot.json"), dir, filepath.Join(dir, "config.toml"), nil)
+	setup, err := svc.SetCalendarID(context.Background(), "cal-home")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if setup.SelectedID != "cal-home" && setup.Status != "full" {
+		t.Fatalf("setup = %#v", setup)
+	}
+	again, err := svc.CalendarStatus(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.SelectedID != "cal-home" && again.Status != "full" {
+		t.Fatalf("status = %#v", again)
+	}
+}

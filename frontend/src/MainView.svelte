@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import { Events, Window } from "@wailsio/runtime";
   import { TaskService } from "../bindings/task-app/internal/service";
   import type { Capture, Task, TaskState } from "../bindings/task-app/internal/store/sqlcdb/models";
@@ -15,7 +15,15 @@
   import ChevronRightIcon from "./ChevronRightIcon.svelte";
   import XMarkIcon from "./XMarkIcon.svelte";
 
-  type Panel = "none" | "task" | "states";
+  type Panel = "none" | "task" | "states" | "calendar";
+  type CalendarInfo = { id: string; title: string; source: string };
+  type CalendarSetup = {
+    supported: boolean;
+    status: string;
+    calendars: CalendarInfo[];
+    selected_id: string;
+    default_id: string;
+  };
   type ConfirmKind = "task" | "tree" | "state";
 
   const PANEL = 320;
@@ -67,9 +75,20 @@
   let heldMidnight = $state(false);
   let failedEditID = $state("");
   let overflow = $state(false);
+  let menuOpen = $state(false);
+  let calendarSetup = $state<CalendarSetup>({
+    supported: false,
+    status: "not_determined",
+    calendars: [],
+    selected_id: "",
+    default_id: "",
+  });
   let field: HTMLTextAreaElement | undefined = $state();
   let compose: HTMLElement | undefined = $state();
   let stack: HTMLElement | undefined = $state();
+  let tasksPane: HTMLElement | undefined = $state();
+  let tasksWidth = $state(0);
+  let layoutLock = $state(false);
 
   const doneID = $derived(states[states.length - 1]?.id ?? "");
   const dirty = $derived(
@@ -173,16 +192,81 @@
     }
   }
 
+  let panelOrigin: { x: number; y: number; width: number; height: number } | null = null;
+
+  async function fitWindowOnScreen(width: number, height: number, x: number, y: number) {
+    const screen = await Window.GetScreen();
+    const area = screen.WorkArea;
+    const nextWidth = Math.min(width, area.Width);
+    const nextHeight = Math.min(height, area.Height);
+    let nextX = x;
+    let nextY = y;
+    if (nextX + nextWidth > area.X + area.Width) {
+      nextX = area.X + area.Width - nextWidth;
+    }
+    if (nextY + nextHeight > area.Y + area.Height) {
+      nextY = area.Y + area.Height - nextHeight;
+    }
+    if (nextX < area.X) nextX = area.X;
+    if (nextY < area.Y) nextY = area.Y;
+    await Window.SetSize(nextWidth, nextHeight);
+    if (nextX !== x || nextY !== y) await Window.SetPosition(nextX, nextY);
+  }
+
+  function lockTasksColumn() {
+    const width = Math.round(tasksPane?.getBoundingClientRect().width ?? 0);
+    if (width > 0) tasksWidth = width;
+    layoutLock = tasksWidth > 0;
+  }
+
+  function unlockTasksColumn() {
+    layoutLock = false;
+  }
+
+  async function revealPanel(next: Panel) {
+    if (panelOrigin === null) {
+      lockTasksColumn();
+      await tick();
+      await resizeWindow(true);
+    }
+    panel = next;
+    await tick();
+    unlockTasksColumn();
+  }
+
+  async function hidePanel() {
+    const wasOpen = panel !== "none";
+    if (wasOpen) {
+      lockTasksColumn();
+      await tick();
+    }
+    panel = "none";
+    if (wasOpen) {
+      await tick();
+      await resizeWindow(false);
+    }
+    unlockTasksColumn();
+  }
+
   async function resizeWindow(open: boolean) {
     try {
       const size = await Window.Size();
+      const pos = await Window.Position();
       const maximised = await Window.IsMaximised();
       if (open) {
+        panelOrigin = { x: pos.x, y: pos.y, width: size.width, height: size.height };
+        if (!maximised) await fitWindowOnScreen(size.width + PANEL, size.height, pos.x, pos.y);
         await Window.SetMinSize(MIN_WIDTH + PANEL, MIN_HEIGHT);
-        if (!maximised) await Window.SetSize(size.width + PANEL, size.height);
       } else {
-        if (!maximised) await Window.SetSize(Math.max(MIN_WIDTH, size.width - PANEL), size.height);
         await Window.SetMinSize(MIN_WIDTH, MIN_HEIGHT);
+        if (!maximised) {
+          const width = panelOrigin?.width ?? Math.max(MIN_WIDTH, size.width - PANEL);
+          const height = panelOrigin?.height ?? size.height;
+          const x = panelOrigin?.x ?? pos.x;
+          const y = panelOrigin?.y ?? pos.y;
+          await fitWindowOnScreen(width, height, x, y);
+        }
+        panelOrigin = null;
       }
     } catch {
       return;
@@ -212,23 +296,46 @@
     originDescription = draftDescription;
     editorCalendar = false;
     rangeAnchor = "";
-    if (panel === "none") await resizeWindow(true);
-    panel = "task";
+    await revealPanel("task");
   }
 
   async function openStates() {
     if (blocked()) return;
-    if (panel === "none") await resizeWindow(true);
-    panel = "states";
+    menuOpen = false;
     addingState = false;
     renamingID = "";
+    await revealPanel("states");
+  }
+
+  async function openCalendar() {
+    if (blocked()) return;
+    menuOpen = false;
+    await revealPanel("calendar");
+    await loadCalendar(true);
+  }
+
+  async function loadCalendar(request: boolean) {
+    try {
+      calendarSetup = request
+        ? await TaskService.RequestCalendarAccess()
+        : await TaskService.CalendarStatus();
+    } catch (err) {
+      error = err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  async function chooseCalendar(id: string) {
+    try {
+      calendarSetup = await TaskService.SetCalendarID(id);
+    } catch (err) {
+      error = err instanceof Error ? err.message : String(err);
+    }
   }
 
   async function closePanel() {
     if (panel === "task" && dirty) return;
     if (panel === "states") await flushStates();
-    if (panel !== "none") await resizeWindow(false);
-    panel = "none";
+    await hidePanel();
     editingID = "";
     addingState = false;
     renamingID = "";
@@ -237,8 +344,7 @@
   }
 
   async function cancelEditor() {
-    if (panel !== "none") await resizeWindow(false);
-    panel = "none";
+    await hidePanel();
     editingID = "";
     editorCalendar = false;
     if (heldMidnight) applyMidnight();
@@ -274,8 +380,7 @@
         tags: draftTags,
       });
       await refresh();
-      if (panel !== "none") await resizeWindow(false);
-      panel = "none";
+      await hidePanel();
       editingID = "";
       editorCalendar = false;
       if (heldMidnight) applyMidnight();
@@ -348,8 +453,7 @@
       await TaskService.DeleteTask(id);
       const editing = tasks.find((task) => task.id === editingID);
       if (editingID === id || (editing && parentOf(editing)?.id === id)) {
-        if (panel !== "none") await resizeWindow(false);
-        panel = "none";
+        await hidePanel();
         editingID = "";
         if (heldMidnight) applyMidnight();
       }
@@ -512,10 +616,7 @@
     overflow = Boolean(stack && compose && stack.scrollHeight > compose.clientHeight + 1);
   }
 
-  function captureLabel(item: Capture): string {
-    if (item.ai_status === "failed") return item.raw_text;
-    return "Unpacking brain dump...";
-  }
+  const failed = $derived(pending.filter((item) => item.ai_status === "failed"));
 
   function canMoveUp(task: Task): boolean {
     const index = states.findIndex((state) => state.id === stateOf(task));
@@ -538,6 +639,7 @@
   });
 
   onMount(() => {
+    void Window.SetBackgroundColour(10, 10, 10, 255);
     void refresh();
     resizeInput();
     const onResize = () => resizeInput();
@@ -547,6 +649,7 @@
       void refresh();
     });
     const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && menuOpen) menuOpen = false;
       if (!confirmID) return;
       if (event.key === "Escape") confirmID = "";
       if (event.key === "Enter") void confirmDelete();
@@ -561,11 +664,11 @@
   });
 </script>
 
-<main class={{ wide: panel !== "none" }}>
+<main
+  class={{ wide: panel !== "none", locked: layoutLock }}
+  style={layoutLock ? `--tasks-width: ${tasksWidth}px` : undefined}
+>
   <section class={{ compose: true, overflow }} bind:this={compose}>
-    <div class="compose-bar">
-      <button type="button" onclick={() => void openStates()}>Edit states</button>
-    </div>
     <div class="stack" bind:this={stack}>
       <form
         onsubmit={(event) => {
@@ -587,25 +690,23 @@
       {#if error}
         <p class="error">{error}</p>
       {/if}
-      {#if pending.length > 0}
+      {#if failed.length > 0}
         <div class="queue">
-          <span>In progress</span>
-          {#each pending as item (item.id)}
+          <span>Failed</span>
+          {#each failed as item (item.id)}
             <div class="queue-item">
-              <p>{captureLabel(item)}</p>
-              {#if item.ai_status === "failed"}
-                <div class="queue-actions">
-                  <button type="button" onclick={() => void TaskService.RetryCapture(item.id).then(refresh)}>Retry</button>
-                  <button type="button" onclick={() => void TaskService.DismissCapture(item.id).then(refresh)}>Dismiss</button>
-                  <button
-                    type="button"
-                    onclick={() => {
-                      input = item.raw_text;
-                      failedEditID = item.id;
-                    }}
-                  >Edit</button>
-                </div>
-              {/if}
+              <p>{item.raw_text}</p>
+              <div class="queue-actions">
+                <button type="button" onclick={() => void TaskService.RetryCapture(item.id).then(refresh)}>Retry</button>
+                <button type="button" onclick={() => void TaskService.DismissCapture(item.id).then(refresh)}>Dismiss</button>
+                <button
+                  type="button"
+                  onclick={() => {
+                    input = item.raw_text;
+                    failedEditID = item.id;
+                  }}
+                >Edit</button>
+              </div>
             </div>
           {/each}
         </div>
@@ -620,7 +721,7 @@
       {/if}
     </div>
   </section>
-  <section class="tasks">
+  <section class="tasks" bind:this={tasksPane}>
     <div class="tasks-head">
       <div class="toolbar">
         <span></span>
@@ -770,6 +871,38 @@
           <button type="button" onclick={() => void saveTask()}>Save</button>
           <button type="button" onclick={() => void cancelEditor()}>Cancel</button>
         </div>
+      {:else if panel === "calendar"}
+        <div class="states-head">
+          <div class="states-title">
+            <button type="button" class="icon" aria-label="Close calendar" onclick={() => void closePanel()}>
+              <XMarkIcon />
+            </button>
+            <span>Calendar</span>
+          </div>
+        </div>
+        {#if !calendarSetup.supported}
+          <p class="muted">Calendar setup is available on Mac.</p>
+        {:else if calendarSetup.status === "denied" || calendarSetup.status === "restricted"}
+          <p class="muted">Calendar access is off. Allow it in System Settings, then reopen this menu.</p>
+        {:else if calendarSetup.status === "write_only"}
+          <p class="muted">Task App can add events, but needs full Calendar access to list calendars.</p>
+          <button type="button" onclick={() => void loadCalendar(true)}>Allow calendar access</button>
+        {:else if calendarSetup.status !== "full"}
+          <p class="muted">Allow Calendar access so Task App can use your calendars.</p>
+          <button type="button" onclick={() => void loadCalendar(true)}>Allow calendar access</button>
+        {:else}
+          <label>
+            Send events to
+            <select
+              value={calendarSetup.selected_id}
+              onchange={(event) => void chooseCalendar((event.currentTarget as HTMLSelectElement).value)}
+            >
+              {#each calendarSetup.calendars as calendar (calendar.id)}
+                <option value={calendar.id}>{calendar.source ? `${calendar.title} · ${calendar.source}` : calendar.title}</option>
+              {/each}
+            </select>
+          </label>
+        {/if}
       {:else}
         <div class="states-head">
           <div class="states-title">
@@ -862,6 +995,22 @@
       {/if}
     </aside>
   {/if}
+  <button
+    type="button"
+    class="icon menu-btn"
+    aria-label="Menu"
+    aria-expanded={menuOpen}
+    onclick={() => (menuOpen = !menuOpen)}
+  >
+    <BarsIcon />
+  </button>
+  {#if menuOpen}
+    <button type="button" class="menu-scrim" aria-label="Close menu" onclick={() => (menuOpen = false)}></button>
+    <nav class="menu-sheet" aria-label="App menu">
+      <button type="button" onclick={() => void openStates()}>Edit states</button>
+      <button type="button" onclick={() => void openCalendar()}>Calendar</button>
+    </nav>
+  {/if}
   {#if confirmID}
     <div class="scrim">
       <div class="confirm" role="dialog" aria-modal="true">
@@ -892,10 +1041,18 @@
     overflow: hidden;
     overscroll-behavior: none;
     position: relative;
+    background: var(--bg);
+  }
+  main.locked {
+    grid-template-columns: 320px var(--tasks-width);
+    justify-content: start;
   }
   main.wide {
     grid-template-columns: 320px minmax(280px, 1fr) 320px;
-    min-width: 1080px;
+    min-width: 760px;
+  }
+  main.wide.locked {
+    grid-template-columns: 320px var(--tasks-width) 320px;
   }
   .compose,
   .tasks,
@@ -911,10 +1068,38 @@
     overscroll-behavior: none;
     border-right: 1px solid var(--border);
   }
-  .compose-bar {
+  .menu-btn {
+    position: absolute;
+    top: 0.85rem;
+    right: 0.9rem;
+    z-index: 4;
+  }
+  .menu-scrim {
+    position: absolute;
+    inset: 0;
+    z-index: 5;
+    border: 0;
+    background: rgb(10 10 10 / 0.35);
+  }
+  .menu-sheet {
+    position: absolute;
+    top: 0;
+    right: 0;
+    z-index: 6;
     display: flex;
-    justify-content: flex-end;
-    margin-bottom: 0.6rem;
+    flex-direction: column;
+    gap: 0.35rem;
+    width: 220px;
+    height: 100%;
+    padding: 3rem 1rem 1rem;
+    background: var(--surface);
+    border-left: 1px solid var(--border);
+  }
+  .menu-sheet button {
+    text-align: left;
+  }
+  .muted {
+    color: var(--muted);
   }
   .compose.overflow {
     overflow: auto;
@@ -985,10 +1170,11 @@
     flex-direction: column;
     overflow: hidden;
     padding: 0;
+    background: var(--bg);
   }
   .tasks-head {
     flex: none;
-    padding: 1.1rem 1.2rem 0.55rem;
+    padding: 1.1rem 2.6rem 0.55rem 1.2rem;
     background: var(--bg);
   }
   .tasks-body {
@@ -1006,6 +1192,7 @@
     flex-direction: column;
     gap: 0.75rem;
     border-left: 1px solid var(--border);
+    background: var(--bg);
   }
   .toolbar,
   .actions,

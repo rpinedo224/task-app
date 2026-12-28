@@ -9,8 +9,12 @@ vi.mock("@wailsio/runtime", () => ({
   Window: {
     Hide: async () => {},
     Size: async () => ({ width: 880, height: 680 }),
+    Position: async () => ({ x: 100, y: 100 }),
+    GetScreen: async () => ({ WorkArea: { X: 0, Y: 0, Width: 1728, Height: 1117 } }),
     SetSize: async () => {},
     SetMinSize: async () => {},
+    SetPosition: async () => {},
+    SetBackgroundColour: async () => {},
     IsMaximised: async () => false,
   },
 }));
@@ -31,6 +35,9 @@ vi.mock("../bindings/task-app/internal/service", () => ({
     RetryCapture: async () => {},
     DismissCapture: async () => {},
     DeleteState: async () => {},
+    CalendarStatus: async () => ({ supported: false, status: "unsupported", calendars: [], selected_id: "", default_id: "" }),
+    RequestCalendarAccess: async () => ({ supported: false, status: "unsupported", calendars: [], selected_id: "", default_id: "" }),
+    SetCalendarID: async () => ({ supported: false, status: "unsupported", calendars: [], selected_id: "", default_id: "" }),
   },
 }));
 

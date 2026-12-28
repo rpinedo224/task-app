@@ -15,6 +15,7 @@ import (
 	"task-app/internal/config"
 	"task-app/internal/days"
 	"task-app/internal/llm"
+	"task-app/internal/platform"
 	"task-app/internal/store"
 	"task-app/internal/store/sqlcdb"
 )
@@ -553,6 +554,81 @@ func (s *TaskService) SetSkipDeleteConfirm(ctx context.Context, skip bool) error
 	}
 	cfg.UI.SkipDeleteConfirm = skip
 	return config.Write(s.configPath, cfg)
+}
+
+type CalendarSetup struct {
+	Supported  bool                    `json:"supported"`
+	Status     string                  `json:"status"`
+	Calendars  []platform.CalendarInfo `json:"calendars"`
+	SelectedID string                  `json:"selected_id"`
+	DefaultID  string                  `json:"default_id"`
+}
+
+func (s *TaskService) CalendarStatus(ctx context.Context) (CalendarSetup, error) {
+	return s.calendarSetup(false)
+}
+
+func (s *TaskService) RequestCalendarAccess(ctx context.Context) (CalendarSetup, error) {
+	return s.calendarSetup(true)
+}
+
+func (s *TaskService) SetCalendarID(ctx context.Context, id string) (CalendarSetup, error) {
+	if s.configPath != "" {
+		cfg, err := config.Load(s.configPath)
+		if err != nil {
+			return CalendarSetup{}, err
+		}
+		cfg.Calendar.ID = strings.TrimSpace(id)
+		if err := config.Write(s.configPath, cfg); err != nil {
+			return CalendarSetup{}, err
+		}
+	}
+	return s.calendarSetup(false)
+}
+
+func (s *TaskService) calendarSetup(request bool) (CalendarSetup, error) {
+	access := platform.CalendarSetup()
+	if request {
+		access = platform.RequestCalendarAccess()
+	}
+	setup := CalendarSetup{
+		Supported: access.Supported,
+		Status:    access.Status,
+		Calendars: access.Calendars,
+		DefaultID: access.DefaultID,
+	}
+	if setup.Calendars == nil {
+		setup.Calendars = []platform.CalendarInfo{}
+	}
+	if s.configPath == "" {
+		setup.SelectedID = setup.DefaultID
+		return setup, nil
+	}
+	cfg, err := config.Load(s.configPath)
+	if err != nil {
+		return CalendarSetup{}, err
+	}
+	setup.SelectedID = cfg.Calendar.ID
+	if setup.Status == "full" && setup.SelectedID == "" && setup.DefaultID != "" {
+		setup.SelectedID = setup.DefaultID
+		cfg.Calendar.ID = setup.DefaultID
+		if err := config.Write(s.configPath, cfg); err != nil {
+			return CalendarSetup{}, err
+		}
+	}
+	if setup.SelectedID != "" && !calendarListed(setup.Calendars, setup.SelectedID) && setup.DefaultID != "" {
+		setup.SelectedID = setup.DefaultID
+	}
+	return setup, nil
+}
+
+func calendarListed(calendars []platform.CalendarInfo, id string) bool {
+	for _, calendar := range calendars {
+		if calendar.ID == id {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *TaskService) replaceTags(ctx context.Context, taskID string, names []string) error {

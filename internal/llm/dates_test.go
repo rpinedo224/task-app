@@ -79,4 +79,10 @@ func TestVisibleOnDay(t *testing.T) {
 	if !VisibleOnDay("2026-12-26", "2026-12-26", "2026-12-25", "2026-12-26", "2026-12-25", true) {
 		t.Fatal("early done stays on due day")
 	}
+	if !VisibleOnDay("2026-12-28", "2027-01-01", "2026-12-28", "2026-12-28", "2026-12-28", true) {
+		t.Fatal("done range stays visible on the start day")
+	}
+	if !VisibleOnDay("2026-12-28", "2027-01-01", "2026-12-28", "2026-12-30", "2026-12-28", true) {
+		t.Fatal("done range stays visible through the due day")
+	}
 }

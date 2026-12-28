@@ -4,10 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
+	"task-app/internal/days"
+	"task-app/internal/platform"
 	"task-app/internal/store/sqlcdb"
 )
 
@@ -22,47 +26,34 @@ type SnapshotTask struct {
 
 type WidgetSnapshot struct {
 	UpdatedAt string         `json:"updated_at"`
+	Today     string         `json:"today"`
 	OpenCount int            `json:"open_count"`
 	Tasks     []SnapshotTask `json:"tasks"`
 }
 
 func WriteWidgetSnapshot(ctx context.Context, q *sqlcdb.Queries, path string) error {
-	pending, err := q.ListOpenCaptures(ctx)
-	if err != nil {
-		return err
-	}
 	tasks, err := q.ListVisibleTasks(ctx)
 	if err != nil {
 		return err
 	}
-	if pending == nil {
-		pending = []sqlcdb.Capture{}
+	first, err := q.GetFirstState(ctx)
+	if err != nil {
+		return err
 	}
-	if tasks == nil {
-		tasks = []sqlcdb.Task{}
-	}
+	now := time.Now()
+	today := days.LocalToday(now)
 	snap := WidgetSnapshot{
-		UpdatedAt: time.Now().UTC().Format(time.RFC3339),
-		OpenCount: len(pending) + len(tasks),
+		UpdatedAt: now.UTC().Format(time.RFC3339),
+		Today:     today,
 		Tasks:     make([]SnapshotTask, 0, snapshotLimit),
 	}
-	for _, capture := range pending {
-		if len(snap.Tasks) >= snapshotLimit {
-			break
-		}
-		title := "Unpacking brain dump..."
-		if capture.AiStatus == "failed" {
-			title = capture.RawText
-		}
-		snap.Tasks = append(snap.Tasks, SnapshotTask{
-			ID:       capture.ID,
-			Title:    title,
-			Priority: "normal",
-		})
-	}
 	for _, task := range tasks {
+		if !notStartedToday(task, first.ID, today, now) {
+			continue
+		}
+		snap.OpenCount++
 		if len(snap.Tasks) >= snapshotLimit {
-			break
+			continue
 		}
 		item := SnapshotTask{
 			ID:       task.ID,
@@ -70,7 +61,7 @@ func WriteWidgetSnapshot(ctx context.Context, q *sqlcdb.Queries, path string) er
 			Priority: task.Priority,
 		}
 		if task.DueAt.Valid {
-			due := task.DueAt.String
+			due := days.LocalDay(task.DueAt.String, now)
 			item.DueAt = &due
 		}
 		snap.Tasks = append(snap.Tasks, item)
@@ -80,14 +71,58 @@ func WriteWidgetSnapshot(ctx context.Context, q *sqlcdb.Queries, path string) er
 	if err != nil {
 		return err
 	}
+	if err := writeSnapshotFile(path, data); err != nil {
+		return err
+	}
+	if strings.Contains(path, string(filepath.Separator)+"Application Support"+string(filepath.Separator)+"task-app"+string(filepath.Separator)) {
+		for _, group := range platform.WidgetGroupSnapshotPaths() {
+			if group == "" || group == path {
+				continue
+			}
+			if err := writeSnapshotFile(group, data); err != nil {
+				slog.Error("write widget group snapshot", "path", group, "err", err)
+			}
+		}
+	}
+	platform.ReloadTodayWidget()
+	return nil
+}
+
+func notStartedToday(task sqlcdb.Task, firstState, today string, now time.Time) bool {
+	state := firstState
+	if task.StateID.Valid && task.StateID.String != "" {
+		state = task.StateID.String
+	}
+	if state != firstState {
+		return false
+	}
+	start := today
+	if task.StartsAt.Valid {
+		if day := days.LocalDay(task.StartsAt.String, now); day != "" {
+			start = day
+		}
+	}
+	end := start
+	if task.DueAt.Valid {
+		if day := days.LocalDay(task.DueAt.String, now); day != "" {
+			end = day
+		}
+	}
+	return days.VisibleOnDay(start, end, "", today, today, false)
+}
+
+func writeSnapshotFile(path string, data []byte) error {
 	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
 	tmp, err := os.CreateTemp(dir, "widget-snapshot-*.tmp")
 	if err != nil {
 		return err
 	}
 	tmpName := tmp.Name()
 	defer os.Remove(tmpName)
-	if err := tmp.Chmod(0o600); err != nil {
+	if err := tmp.Chmod(0o644); err != nil {
 		_ = tmp.Close()
 		return err
 	}
@@ -101,7 +136,7 @@ func WriteWidgetSnapshot(ctx context.Context, q *sqlcdb.Queries, path string) er
 	if err := os.Rename(tmpName, path); err != nil {
 		return err
 	}
-	return os.Chmod(path, 0o600)
+	return os.Chmod(path, 0o644)
 }
 
 func NullString(v sql.NullString) *string {

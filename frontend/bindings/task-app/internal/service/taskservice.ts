@@ -17,6 +17,10 @@ export function AddTask(captureID: string, title: string): $CancellablePromise<s
     return $Call.ByID(117778592, captureID, title);
 }
 
+export function CalendarStatus(): $CancellablePromise<$models.CalendarSetup> {
+    return $Call.ByID(810113654);
+}
+
 export function Capture(rawInput: string): $CancellablePromise<sqlcdb$0.Capture> {
     return $Call.ByID(418235176, rawInput);
 }
@@ -57,8 +61,16 @@ export function ReorderStates(ids: string[] | null): $CancellablePromise<void> {
     return $Call.ByID(1242308827, ids);
 }
 
+export function RequestCalendarAccess(): $CancellablePromise<$models.CalendarSetup> {
+    return $Call.ByID(4014335867);
+}
+
 export function RetryCapture(id: string): $CancellablePromise<void> {
     return $Call.ByID(615321482, id);
+}
+
+export function SetCalendarID(id: string): $CancellablePromise<$models.CalendarSetup> {
+    return $Call.ByID(782133089, id);
 }
 
 export function SetSkipDeleteConfirm(skip: boolean): $CancellablePromise<void> {

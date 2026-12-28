@@ -31,9 +31,14 @@ type UI struct {
 	SkipDeleteConfirm bool `toml:"skip_delete_confirm"`
 }
 
+type Calendar struct {
+	ID string `toml:"id"`
+}
+
 type Config struct {
-	LLM LLM `toml:"llm"`
-	UI  UI  `toml:"ui"`
+	LLM      LLM      `toml:"llm"`
+	UI       UI       `toml:"ui"`
+	Calendar Calendar `toml:"calendar"`
 }
 
 func Default() Config {

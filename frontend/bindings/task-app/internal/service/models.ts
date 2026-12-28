@@ -3,6 +3,9 @@
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as platform$0 from "../platform/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as sqlcdb$0 from "../store/sqlcdb/models.js";
 
 export interface Board {
@@ -11,6 +14,14 @@ export interface Board {
     "recent": sqlcdb$0.Task[] | null;
     "tags": { [_ in string]?: string[] | null } | null;
     "states": sqlcdb$0.TaskState[] | null;
+}
+
+export interface CalendarSetup {
+    "supported": boolean;
+    "status": string;
+    "calendars": platform$0.CalendarInfo[] | null;
+    "selected_id": string;
+    "default_id": string;
 }
 
 export interface TaskEdit {

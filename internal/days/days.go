@@ -36,11 +36,10 @@ func VisibleOnDay(start, end, finished, selected, today string, done bool) bool 
 		end = start
 	}
 	if done {
-		day := end
-		if finished > day {
-			day = finished
+		if selected >= start && selected <= end {
+			return true
 		}
-		return selected == day
+		return finished != "" && selected == finished
 	}
 	if selected >= start && selected <= end {
 		return true

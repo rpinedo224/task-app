@@ -54,4 +54,7 @@ func TestWriteWidgetSnapshotCapsTaskList(t *testing.T) {
 	if len(snap.Tasks) != 20 {
 		t.Fatalf("tasks = %d", len(snap.Tasks))
 	}
+	if snap.Today == "" {
+		t.Fatal("missing today")
+	}
 }
