@@ -297,7 +297,7 @@ func leadingDateScope(raw string) string {
 		}
 	}
 	lower := strings.ToLower(clean)
-	for _, prefix := range []string{"this weekend", "next weekend", "next week", "tomorrow", "tonight", "today"} {
+	for _, prefix := range []string{"this weekend", "next weekend", "this week", "next week", "this month", "next month", "tomorrow", "tonight", "today"} {
 		if strings.HasPrefix(lower, prefix) {
 			return clean[:len(prefix)]
 		}
@@ -323,7 +323,10 @@ func dateSpan(text string) string {
 	if lower == "" {
 		return ""
 	}
-	if rangeSplit.MatchString(lower) && (weekdayIn(lower) || strings.Contains(lower, "weekend") || isoDate.MatchString(lower) || strings.Contains(lower, "today") || strings.Contains(lower, "tomorrow")) {
+	if rangeSplit.MatchString(lower) && (weekdayIn(lower) || strings.Contains(lower, "weekend") || isoDate.MatchString(lower) || strings.Contains(lower, "today") || strings.Contains(lower, "tomorrow") || newYearDay.MatchString(lower) || newYearEve.MatchString(lower)) {
+		return clean
+	}
+	if recognizedDateLanguage(clean) {
 		return clean
 	}
 	for _, phrase := range []string{"this weekend", "next weekend", "weekend", "tomorrow", "tmrw", "tmr", "tonight", "today", "yesterday"} {

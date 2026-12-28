@@ -14,7 +14,9 @@ var (
 	inDays       = regexp.MustCompile(`\bin\s+(\d+)\s+days?\b`)
 	agoDays      = regexp.MustCompile(`\b(\d+)\s+days?\s+ago\b`)
 	monthDay     = regexp.MustCompile(`(?i)\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(\d{1,2})(?:st|nd|rd|th)?\b`)
-	rangeSplit   = regexp.MustCompile(`(?i)\b(?:through|until|to)\b`)
+	newYearEve   = regexp.MustCompile(`(?i)\bnew\s+year(?:'?s)?\s+eve\b`)
+	newYearDay   = regexp.MustCompile(`(?i)\bnew\s+year(?:'?s)?(?:\s+day)?\b`)
+	rangeSplit = regexp.MustCompile(`(?i)\b(?:through|until|to)\b`)
 	clockPhrase  = regexp.MustCompile(`\b(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b`)
 	weekdayOrder = []struct {
 		name    string
@@ -61,6 +63,9 @@ func ResolveTasks(tasks []ParsedTask, now time.Time) error {
 		if strings.TrimSpace(source) == "" {
 			source = tasks[i].Title
 		}
+		if deadlineDate(tasks[i].SourceQuote) {
+			source = tasks[i].SourceQuote
+		}
 		span := ResolveTextDays(source, now, true)
 		start := span.Start
 		end := span.End
@@ -86,6 +91,12 @@ func ResolveTextDays(text string, now time.Time, mixedToToday bool) DayRange {
 		if end < start {
 			return DayRange{Start: today, End: today}
 		}
+		return DayRange{Start: start, End: end}
+	}
+	if start, end, ok := parseDeadlineWindow(clean, now); ok {
+		return DayRange{Start: start, End: end}
+	}
+	if start, end, ok := parsePeriodRange(clean, now); ok {
 		return DayRange{Start: start, End: end}
 	}
 	if start, end, ok := parseWeekend(clean, now); ok {
@@ -133,6 +144,26 @@ func parseWeekend(text string, now time.Time) (string, string, bool) {
 	return start.Format("2006-01-02"), end.Format("2006-01-02"), true
 }
 
+func resolveNewYear(text string, now time.Time) (string, bool) {
+	loc := now.Location()
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
+	if newYearEve.MatchString(text) {
+		candidate := time.Date(today.Year(), time.December, 31, 0, 0, 0, 0, loc)
+		if candidate.Before(today) {
+			candidate = candidate.AddDate(1, 0, 0)
+		}
+		return candidate.Format("2006-01-02"), true
+	}
+	if newYearDay.MatchString(text) {
+		candidate := time.Date(today.Year(), time.January, 1, 0, 0, 0, 0, loc)
+		if candidate.Before(today) {
+			candidate = candidate.AddDate(1, 0, 0)
+		}
+		return candidate.Format("2006-01-02"), true
+	}
+	return "", false
+}
+
 func parseRange(text string, now time.Time) (string, string, bool) {
 	parts := rangeSplit.Split(text, 2)
 	if len(parts) != 2 {
@@ -174,8 +205,23 @@ func findDays(text string, now time.Time) []string {
 			out = append(out, end)
 		}
 	}
-	if strings.Contains(lower, "next week") {
-		out = append(out, nextWeekday(today, time.Monday, true).Format("2006-01-02"))
+	if start, end, ok := parsePeriodRange(text, now); ok {
+		out = append(out, start)
+		if end != start {
+			out = append(out, end)
+		}
+	}
+	if day, ok := resolveNewYear(text, now); ok {
+		out = append(out, day)
+	}
+	if day, ok := resolveNamedDay(text, now); ok {
+		out = append(out, day)
+	}
+	if day, ok := resolveOrdinalDay(text, now); ok {
+		out = append(out, day)
+	}
+	if day, ok := resolveRelativeCount(text, now); ok {
+		out = append(out, day)
 	}
 	if match := inDays.FindStringSubmatch(lower); match != nil {
 		n, _ := strconv.Atoi(match[1])

@@ -40,6 +40,7 @@ func TestPipelineLearnsFromLiveFailures(t *testing.T) {
 		model     []ParsedTask
 		wantTitle []string
 		wantStart []string
+		wantEnd   []string
 		siblings  bool
 		subtasks  bool
 	}{
@@ -141,6 +142,16 @@ func TestPipelineLearnsFromLiveFailures(t *testing.T) {
 			wantTitle: []string{"Send invoices", "Update the books"},
 			wantStart: []string{"2027-01-04", "2027-01-04"},
 			siblings:  true,
+		},
+		{
+			name: "by new year spans today through new year",
+			raw:  "Answer this emails by new year",
+			model: []ParsedTask{
+				{Title: "Answer emails", Category: "Inbox", Priority: "normal", SourceQuote: "Answer this emails by new year"},
+			},
+			wantTitle: []string{"Answer emails"},
+			wantStart: []string{"2026-12-27"},
+			wantEnd:   []string{"2027-01-01"},
 		},
 		{
 			name: "leading in-days scope covers sibling tasks",
@@ -252,6 +263,12 @@ func TestPipelineLearnsFromLiveFailures(t *testing.T) {
 				if tasks[i].StartsAt == nil || *tasks[i].StartsAt != start {
 					got, _ := json.Marshal(tasks[i])
 					t.Fatalf("start[%d] = %s want %s (%s)", i, deref(tasks[i].StartsAt), start, got)
+				}
+			}
+			for i, end := range item.wantEnd {
+				if tasks[i].DueAt == nil || *tasks[i].DueAt != end {
+					got, _ := json.Marshal(tasks[i])
+					t.Fatalf("end[%d] = %s want %s (%s)", i, deref(tasks[i].DueAt), end, got)
 				}
 			}
 		})
