@@ -1,6 +1,6 @@
 # Task App
 
-Local task capture for macOS and Linux.
+Local task capture for macOS and Linux. Burned some tokens to create a todo app that I actually wanted to use/actually made my life easier. 
 
 This is a source install. The command below compiles the app, then downloads a
 pinned llama.cpp runtime and the Gemma model. It needs network access, about
