@@ -20,6 +20,7 @@ import (
 	"task-app/internal/ipc"
 	"task-app/internal/llm"
 	"task-app/internal/platform"
+	appruntime "task-app/internal/runtime"
 	"task-app/internal/service"
 	"task-app/internal/store"
 	"task-app/internal/train"
@@ -48,6 +49,7 @@ var trainFS embed.FS
 
 func init() {
 	application.RegisterEvent[string]("tasks:updated")
+	application.RegisterEvent[appruntime.Progress]("runtime:progress")
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo})))
 }
 
@@ -90,15 +92,9 @@ func runGUI() error {
 		return err
 	}
 
-	parser := llm.ParserFromConfig(cfg.LLM)
-	if cfg.LLM.Enabled {
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), llm.WarmupTimeout+llm.ChatTimeout)
-			defer cancel()
-			if err := llm.EnsureReady(ctx, cfg.LLM, paths.ModelsDir, filepath.Join(paths.DataDir, "llama-server.log")); err != nil {
-				slog.Error("llm startup", "err", err)
-			}
-		}()
+	parser := llm.NewSwitchParser(llm.StubParser{})
+	if !cfg.LLM.Enabled {
+		parser.Set(llm.StubParser{})
 	}
 	scriptDir := filepath.Join(paths.DataDir, "train")
 	if err := extractTrainScripts(scriptDir); err != nil {
@@ -114,6 +110,19 @@ func runGUI() error {
 				slog.Error("auto train", "err", err)
 			}
 		}()
+	})
+	svc.AttachRuntime(&appruntime.Manager{
+		DataDir:    paths.DataDir,
+		RuntimeDir: paths.RuntimeDir,
+		ModelsDir:  paths.ModelsDir,
+		LogPath:    filepath.Join(paths.DataDir, "llama-server.log"),
+		Config:     cfg.LLM,
+		Parser:     parser,
+		Emit: func(progress appruntime.Progress) {
+			if app := application.Get(); app != nil {
+				app.Event.Emit("runtime:progress", progress)
+			}
+		},
 	})
 	var mainWindow *application.WebviewWindow
 	var captureWindow *application.WebviewWindow
@@ -370,4 +379,3 @@ func runTrainScript(_, _, scriptDir string) error {
 	cmd.Dir = scriptDir
 	return cmd.Run()
 }
-

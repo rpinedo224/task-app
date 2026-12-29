@@ -38,6 +38,7 @@
   let tags = $state<Record<string, string[]>>({});
   let states = $state<TaskState[]>([]);
   let error = $state("");
+  let runtimeMessage = $state("");
   let busy = $state(false);
   let panel = $state<Panel>("none");
   let editingID = $state("");
@@ -173,6 +174,8 @@
       );
       states = board.states ?? [];
       skipConfirm = await TaskService.SkipDeleteConfirm();
+      const runtime = await TaskService.RuntimeStatus();
+      runtimeMessage = runtime.ready ? "" : runtime.message;
       error = "";
     } catch (err) {
       error = err instanceof Error ? err.message : String(err);
@@ -673,6 +676,10 @@
     const off = Events.On("tasks:updated", () => {
       void refresh();
     });
+    const offRuntime = Events.On("runtime:progress", (event) => {
+      const progress = event.data as { ready?: boolean; message?: string };
+      runtimeMessage = progress?.ready ? "" : (progress?.message ?? "");
+    });
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape" && menuOpen) menuOpen = false;
       if (!confirmID) return;
@@ -685,6 +692,7 @@
       window.removeEventListener("keydown", onKey);
       window.clearInterval(timer);
       off();
+      offRuntime();
     };
   });
 </script>
@@ -749,6 +757,9 @@
             <p>{item.title} · {localDay(item.created_at)}</p>
           {/each}
         </div>
+      {/if}
+      {#if runtimeMessage}
+        <p class="runtime-pill">{runtimeMessage}</p>
       {/if}
     </div>
   </section>
@@ -1510,5 +1521,10 @@
     margin: 0;
     color: var(--muted);
     font-size: var(--font-meta);
+  }
+  .runtime-pill {
+    margin: auto 0 0;
+    color: var(--muted);
+    font-size: var(--font-small);
   }
 </style>

@@ -21,7 +21,7 @@ func TestResolveCreatesPrivateDirs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, dir := range []string{filepath.Dir(paths.ConfigFile), paths.DataDir, paths.BackupDir, paths.TrainingDir, paths.AdapterDir, paths.ModelsDir, filepath.Dir(paths.SocketFile)} {
+	for _, dir := range []string{filepath.Dir(paths.ConfigFile), paths.DataDir, paths.BackupDir, paths.TrainingDir, paths.AdapterDir, paths.ModelsDir, paths.RuntimeDir, filepath.Dir(paths.SocketFile)} {
 		info, err := os.Stat(dir)
 		if err != nil {
 			t.Fatal(err)

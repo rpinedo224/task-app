@@ -23,6 +23,7 @@ const (
 type Client struct {
 	Endpoint string
 	Model    string
+	APIKey   string
 	HTTP     *http.Client
 }
 
@@ -77,8 +78,8 @@ func (c *Client) ParseCapture(ctx context.Context, req ParseRequest) (ParseResul
 	}
 	messages = append(messages, chatMessage{Role: "user", Content: user})
 	payload := chatRequest{
-		Model:    c.Model,
-		Messages: messages,
+		Model:       c.Model,
+		Messages:    messages,
 		Temperature: 0,
 		Seed:        42,
 		TopK:        1,
@@ -101,6 +102,9 @@ func (c *Client) ParseCapture(ctx context.Context, req ParseRequest) (ParseResul
 		return ParseResult{}, err
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
+	if c.APIKey != "" {
+		httpReq.Header.Set("Authorization", "Bearer "+c.APIKey)
+	}
 	resp, err := c.HTTP.Do(httpReq)
 	if err != nil {
 		return ParseResult{}, err

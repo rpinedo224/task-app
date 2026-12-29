@@ -18,6 +18,7 @@ const moveTask = vi.fn();
 const retryCapture = vi.fn();
 const dismissCapture = vi.fn();
 const deleteState = vi.fn();
+const runtimeStatus = vi.fn();
 const setSize = vi.fn();
 const setMinSize = vi.fn();
 const setPosition = vi.fn();
@@ -79,6 +80,7 @@ vi.mock("../bindings/task-app/internal/service", () => ({
       selected_id: id,
       default_id: "cal-home",
     }),
+    RuntimeStatus: () => runtimeStatus(),
   },
 }));
 
@@ -164,6 +166,8 @@ describe("MainView", () => {
     retryCapture.mockReset();
     dismissCapture.mockReset();
     deleteState.mockReset();
+    runtimeStatus.mockReset();
+    runtimeStatus.mockResolvedValue({ phase: "ready", backend: "metal", percent: 100, message: "", ready: true, endpoint: "" });
     setSize.mockReset();
     setMinSize.mockReset();
     listBoard.mockResolvedValue(board());
@@ -256,6 +260,20 @@ describe("MainView", () => {
       starts_at: `${today}T17:30:00`,
       due_at: `${today}T18:15:00`,
     });
+  });
+
+  it("shows a quiet local AI setup pill while the runtime is installing", async () => {
+    listBoard.mockResolvedValue(board([task("buy milk")]));
+    runtimeStatus.mockResolvedValue({
+      phase: "download-model",
+      backend: "metal",
+      percent: 42,
+      message: "Setting up local AI (Metal)... 42%",
+      ready: false,
+      endpoint: "",
+    });
+    render(MainView);
+    expect(await screen.findByText("Setting up local AI (Metal)... 42%")).toBeInTheDocument();
   });
 
   it("groups today's tasks under states", async () => {

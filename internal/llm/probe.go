@@ -13,6 +13,7 @@ import (
 type Probe struct {
 	Endpoint string
 	Model    string
+	APIKey   string
 	HTTP     *http.Client
 	TTL      time.Duration
 	Now      func() time.Time
@@ -81,6 +82,9 @@ func (p *Probe) check(ctx context.Context) bool {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.Endpoint+"/v1/models", nil)
 	if err != nil {
 		return false
+	}
+	if p.APIKey != "" {
+		req.Header.Set("Authorization", "Bearer "+p.APIKey)
 	}
 	resp, err := p.HTTP.Do(req)
 	if err != nil {

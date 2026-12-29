@@ -7,6 +7,9 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as runtime$0 from "../runtime/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as sqlcdb$0 from "../store/sqlcdb/models.js";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
@@ -15,6 +18,10 @@ import * as $models from "./models.js";
 
 export function AddTask(captureID: string, title: string): $CancellablePromise<sqlcdb$0.Task> {
     return $Call.ByID(117778592, captureID, title);
+}
+
+export function AttachRuntime(manager: runtime$0.Manager | null): $CancellablePromise<void> {
+    return $Call.ByID(3202744821, manager);
 }
 
 export function CalendarStatus(): $CancellablePromise<$models.CalendarSetup> {
@@ -67,6 +74,10 @@ export function RequestCalendarAccess(): $CancellablePromise<$models.CalendarSet
 
 export function RetryCapture(id: string): $CancellablePromise<void> {
     return $Call.ByID(615321482, id);
+}
+
+export function RuntimeStatus(): $CancellablePromise<runtime$0.Progress> {
+    return $Call.ByID(1162177580);
 }
 
 export function SetCalendarID(id: string): $CancellablePromise<$models.CalendarSetup> {

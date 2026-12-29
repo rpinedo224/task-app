@@ -41,6 +41,7 @@ vi.mock("../bindings/task-app/internal/service", () => ({
     RequestCalendarAccess: async () => ({ supported: false, status: "unsupported", calendars: [], selected_id: "", default_id: "" }),
     SetCalendarID: async () => ({ supported: false, status: "unsupported", calendars: [], selected_id: "", default_id: "" }),
     ShowMain: async () => {},
+    RuntimeStatus: async () => ({ phase: "ready", backend: "metal", percent: 100, message: "", ready: true, endpoint: "" }),
   },
 }));
 

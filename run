@@ -243,7 +243,9 @@ llm_status() {
 
 cmd_llm_serve() {
   local model
-  install_llama_server
+  if ! need_cmd llama-server; then
+    die "llama-server is not on PATH; open the app once so it can install the pinned runtime"
+  fi
   model="$(find_gguf || true)"
   if [[ -z "$model" ]]; then
     die "no GGUF in $(models_dir); download unsloth/gemma-4-E2B-it-qat-GGUF later"
@@ -260,7 +262,6 @@ bootstrap() {
   install_cli sqlc "github.com/sqlc-dev/sqlc/cmd/sqlc@${SQLC_VERSION}"
   install_cli goose "github.com/pressly/goose/v3/cmd/goose@${GOOSE_VERSION}"
   install_cli task "github.com/go-task/task/v3/cmd/task@${TASK_VERSION}"
-  install_llama_server
 }
 
 frontend_install() {

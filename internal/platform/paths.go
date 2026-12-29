@@ -26,6 +26,7 @@ type Paths struct {
 	TrainingDir  string
 	AdapterDir   string
 	ModelsDir    string
+	RuntimeDir   string
 }
 
 func Resolve(appName string) (*Paths, error) {
@@ -71,7 +72,8 @@ func Resolve(appName string) (*Paths, error) {
 	trainingDir := filepath.Join(dataDir, "training")
 	adapterDir := filepath.Join(dataDir, "adapters")
 	modelsDir := filepath.Join(dataDir, "models")
-	for _, dir := range []string{configDir, dataDir, backupDir, runtimeDir, trainingDir, adapterDir, modelsDir} {
+	runtimeHome := filepath.Join(dataDir, "runtime")
+	for _, dir := range []string{configDir, dataDir, backupDir, runtimeDir, trainingDir, adapterDir, modelsDir, runtimeHome} {
 		if err := os.MkdirAll(dir, dirPerm); err != nil {
 			return nil, err
 		}
@@ -97,6 +99,7 @@ func Resolve(appName string) (*Paths, error) {
 		TrainingDir:  trainingDir,
 		AdapterDir:   adapterDir,
 		ModelsDir:    modelsDir,
+		RuntimeDir:   runtimeHome,
 	}, nil
 }
 

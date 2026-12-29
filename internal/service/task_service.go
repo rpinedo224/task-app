@@ -16,6 +16,7 @@ import (
 	"task-app/internal/days"
 	"task-app/internal/llm"
 	"task-app/internal/platform"
+	appruntime "task-app/internal/runtime"
 	"task-app/internal/store"
 	"task-app/internal/store/sqlcdb"
 )
@@ -40,6 +41,7 @@ type TaskService struct {
 	configPath   string
 	trainCheck   func()
 	showMain     func()
+	runtime      *appruntime.Manager
 }
 
 func (s *TaskService) checkTrain() {
@@ -56,6 +58,17 @@ func (s *TaskService) ShowMain() {
 	if s.showMain != nil {
 		s.showMain()
 	}
+}
+
+func (s *TaskService) AttachRuntime(manager *appruntime.Manager) {
+	s.runtime = manager
+}
+
+func (s *TaskService) RuntimeStatus() appruntime.Progress {
+	if s.runtime == nil {
+		return appruntime.Progress{Ready: true}
+	}
+	return s.runtime.Status()
 }
 
 func NewTaskService(st *store.Store, parser llm.Parser, snapshotPath, backupDir, configPath string, trainCheck func()) *TaskService {
@@ -86,6 +99,9 @@ func (s *TaskService) ServiceStartup(ctx context.Context, _ application.ServiceO
 		}()
 	})
 	go worker.Run(runCtx)
+	if s.runtime != nil {
+		go s.runtime.Start(runCtx)
+	}
 	go s.backupLoop(runCtx)
 	s.checkTrain()
 	go func() {
@@ -97,6 +113,9 @@ func (s *TaskService) ServiceStartup(ctx context.Context, _ application.ServiceO
 }
 
 func (s *TaskService) ServiceShutdown() error {
+	if s.runtime != nil {
+		s.runtime.Stop()
+	}
 	if s.cancel != nil {
 		s.cancel()
 	}
