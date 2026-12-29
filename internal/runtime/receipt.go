@@ -49,9 +49,15 @@ func ReceiptReady(rec Receipt) bool {
 	if rec.Tag != ReleaseTag || rec.BinaryPath == "" || rec.ModelPath == "" {
 		return false
 	}
+	if rec.ModelSHA != "" && rec.ModelSHA != ModelSHA {
+		return false
+	}
 	if _, err := os.Stat(rec.BinaryPath); err != nil {
 		return false
 	}
 	info, err := os.Stat(rec.ModelPath)
-	return err == nil && info.Size() == ModelSize
+	if err != nil || info.Size() != ModelSize {
+		return false
+	}
+	return VerifySHA256(rec.ModelPath, ModelSHA) == nil
 }

@@ -128,6 +128,63 @@ func writeTestArchive(path string) error {
 	})
 }
 
+func TestExtractRejectsEscapingHardlink(t *testing.T) {
+	dir := t.TempDir()
+	archive := filepath.Join(dir, "bad.tar.gz")
+	if err := writeHardlinkArchive(archive, "../outside"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ExtractTarGz(archive, filepath.Join(dir, "out")); err == nil {
+		t.Fatal("expected hardlink escape to fail")
+	}
+}
+
+func TestExtractRejectsParentPath(t *testing.T) {
+	dir := t.TempDir()
+	archive := filepath.Join(dir, "bad.tar.gz")
+	if err := writeNamedArchive(archive, "../escape.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ExtractTarGz(archive, filepath.Join(dir, "out")); err == nil {
+		t.Fatal("expected parent path to fail")
+	}
+}
+
+func writeHardlinkArchive(path, linkname string) error {
+	f, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	gz := gzip.NewWriter(f)
+	defer gz.Close()
+	tw := tar.NewWriter(gz)
+	defer tw.Close()
+	return tw.WriteHeader(&tar.Header{
+		Name:     "link",
+		Typeflag: tar.TypeLink,
+		Linkname: linkname,
+	})
+}
+
+func writeNamedArchive(path, name string) error {
+	f, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	gz := gzip.NewWriter(f)
+	defer gz.Close()
+	tw := tar.NewWriter(gz)
+	defer tw.Close()
+	body := []byte("x")
+	if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(body))}); err != nil {
+		return err
+	}
+	_, err = tw.Write(body)
+	return err
+}
+
 func TestReceiptReadyRequiresFiles(t *testing.T) {
 	dir := t.TempDir()
 	if ReceiptReady(Receipt{Tag: ReleaseTag, BinaryPath: filepath.Join(dir, "missing"), ModelPath: filepath.Join(dir, "model")}) {

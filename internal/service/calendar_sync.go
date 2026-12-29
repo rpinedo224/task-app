@@ -17,8 +17,14 @@ type calendarRefs struct {
 	EventKit string `json:"eventkit,omitempty"`
 }
 
+var (
+	calendarAccess = platform.CalendarSetup
+	upsertCalendar = platform.UpsertCalendarEvent
+	deleteCalendar = platform.DeleteCalendarEvent
+)
+
 func SyncCalendar(ctx context.Context, st *store.Store, configPath string) error {
-	access := platform.CalendarSetup()
+	access := calendarAccess()
 	if !access.Supported || (access.Status != "full" && access.Status != "write_only") {
 		return nil
 	}
@@ -40,9 +46,20 @@ func SyncCalendar(ctx context.Context, st *store.Store, configPath string) error
 	stamp := now.UTC().Format(time.RFC3339)
 	for _, task := range tasks {
 		refs := parseCalendarRefs(task.ExternalRefs)
+		if task.ParentTaskID.Valid {
+			if refs.EventKit != "" {
+				_ = deleteCalendar(refs.EventKit)
+				_ = st.WriteQ.UpdateTaskExternalRefs(ctx, sqlcdb.UpdateTaskExternalRefsParams{
+					ExternalRefs: "{}",
+					UpdatedAt:    stamp,
+					ID:           task.ID,
+				})
+			}
+			continue
+		}
 		if task.DeletedAt.Valid {
 			if refs.EventKit != "" {
-				_ = platform.DeleteCalendarEvent(refs.EventKit)
+				_ = deleteCalendar(refs.EventKit)
 				_ = st.WriteQ.UpdateTaskExternalRefs(ctx, sqlcdb.UpdateTaskExternalRefsParams{
 					ExternalRefs: "{}",
 					UpdatedAt:    stamp,
@@ -52,7 +69,7 @@ func SyncCalendar(ctx context.Context, st *store.Store, configPath string) error
 			continue
 		}
 		event := calendarEventFromTask(task, calendarID, now)
-		id, err := platform.UpsertCalendarEvent(eventWithID(event, refs.EventKit))
+		id, err := upsertCalendar(eventWithID(event, refs.EventKit))
 		if err != nil {
 			slog.Error("sync calendar event", "id", task.ID, "err", err)
 			continue
@@ -98,7 +115,7 @@ func calendarEventFromTask(task sqlcdb.Task, calendarID string, now time.Time) p
 	}
 	return platform.CalendarEvent{
 		Title:      task.Title,
-		Notes:      task.Description,
+		Notes:      "",
 		CalendarID: calendarID,
 		Start:      start,
 		End:        end,

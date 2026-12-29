@@ -59,11 +59,20 @@ type chatResponse struct {
 	} `json:"choices"`
 }
 
+func localHTTPClient(timeout time.Duration) *http.Client {
+	return &http.Client{
+		Timeout: timeout,
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+}
+
 func NewClient(endpoint, model string) *Client {
 	return &Client{
 		Endpoint: strings.TrimRight(endpoint, "/"),
 		Model:    model,
-		HTTP:     &http.Client{Timeout: ChatTimeout},
+		HTTP:     localHTTPClient(ChatTimeout),
 	}
 }
 

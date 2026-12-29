@@ -8,6 +8,11 @@ import (
 	"task-app/internal/config"
 )
 
+const (
+	WarmupTimeout = 90 * time.Second
+	readyPoll     = 250 * time.Millisecond
+)
+
 type Router struct {
 	Client        *Client
 	Probe         *Probe

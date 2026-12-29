@@ -16,7 +16,7 @@ var (
 	monthDay     = regexp.MustCompile(`(?i)\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(\d{1,2})(?:st|nd|rd|th)?\b`)
 	newYearEve   = regexp.MustCompile(`(?i)\bnew\s+year(?:'?s)?\s+eve\b`)
 	newYearDay   = regexp.MustCompile(`(?i)\bnew\s+year(?:'?s)?(?:\s+day)?\b`)
-	rangeSplit = regexp.MustCompile(`(?i)\b(?:through|until|to)\b`)
+	rangeSplit   = regexp.MustCompile(`(?i)\b(?:through|until|to)\b`)
 	clockToken   = regexp.MustCompile(`(?i)(?:\b(from|at)\s+)?\b(\d{1,2})(?::(\d{2}))?(?:\s*(am|pm))?\b`)
 	clockRange   = regexp.MustCompile(`(?i)\b(?:from\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*(?:-|–|to)\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b`)
 	namedClock   = regexp.MustCompile(`(?i)\b(noon|midnight)\b`)

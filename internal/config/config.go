@@ -141,6 +141,9 @@ func ValidateLoopbackEndpoint(rawURL string, allowRemote bool) error {
 		return fmt.Errorf("LLM endpoint must be http or https")
 	}
 	if allowRemote {
+		if u.Scheme != "https" {
+			return fmt.Errorf("remote LLM endpoint must use https")
+		}
 		return nil
 	}
 	host := u.Hostname()

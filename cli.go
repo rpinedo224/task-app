@@ -13,6 +13,7 @@ import (
 	"task-app/internal/ipc"
 	"task-app/internal/llm"
 	"task-app/internal/platform"
+	appruntime "task-app/internal/runtime"
 	"task-app/internal/service"
 	"task-app/internal/store"
 	"task-app/internal/train"
@@ -52,6 +53,12 @@ func runCLI(args []string) int {
 			return 1
 		}
 		return 0
+	case "setup-runtime":
+		if err := cliSetupRuntime(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		return 0
 	case "help", "-h", "--help":
 		printUsage()
 		return 0
@@ -62,7 +69,33 @@ func runCLI(args []string) int {
 }
 
 func printUsage() {
-	fmt.Fprintf(os.Stderr, "usage:\n  task-app\n  task-app add <text>\n  task-app export-training\n  task-app eval\n  task-app train\n")
+	fmt.Fprintf(os.Stderr, "usage:\n  task-app\n  task-app add <text>\n  task-app setup-runtime\n")
+}
+
+func cliSetupRuntime() error {
+	paths, err := platform.Resolve(appName)
+	if err != nil {
+		return err
+	}
+	cfg, err := config.Load(paths.ConfigFile)
+	if err != nil {
+		return err
+	}
+	manager := &appruntime.Manager{
+		DataDir:    paths.DataDir,
+		RuntimeDir: paths.RuntimeDir,
+		ModelsDir:  paths.ModelsDir,
+		LogPath:    filepath.Join(paths.DataDir, "llama-server.log"),
+		Config:     cfg.LLM,
+		Emit: func(progress appruntime.Progress) {
+			if progress.Message != "" {
+				fmt.Fprintf(os.Stderr, "task-app: %s\n", progress.Message)
+			}
+		},
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	defer cancel()
+	return manager.Install(ctx)
 }
 
 func cliAdd(text string) error {

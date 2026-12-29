@@ -33,7 +33,7 @@ func NewProbe(endpoint, model string) *Probe {
 	return &Probe{
 		Endpoint: strings.TrimRight(endpoint, "/"),
 		Model:    model,
-		HTTP:     &http.Client{Timeout: ProbeTimeout},
+		HTTP:     localHTTPClient(ProbeTimeout),
 		TTL:      ReadyTTL,
 		Now:      time.Now,
 	}

@@ -2,4 +2,11 @@
 .wails
 bin
 frontend/node_modules
-
+.DS_Store
+*.gguf
+*.db
+*.db-wal
+*.db-shm
+tools/train/.venv
+.idea
+.vscode

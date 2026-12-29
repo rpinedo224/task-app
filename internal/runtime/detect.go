@@ -50,7 +50,7 @@ func Detect(host Host) string {
 		if host.GOARCH == "arm64" {
 			return BackendMetal
 		}
-		return BackendHost
+		return BackendCPU
 	case "linux":
 		if cudaReady(host) {
 			return BackendCUDA

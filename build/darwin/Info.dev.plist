@@ -13,8 +13,6 @@
             <string>local.task-app</string>
         <key>CFBundleVersion</key>
             <string>0.1.0</string>
-        <key>CFBundleGetInfoString</key>
-            <string>This is a comment</string>
         <key>CFBundleShortVersionString</key>
             <string>0.1.0</string>
         <key>CFBundleIconFile</key>
@@ -25,6 +23,10 @@
             <string>true</string>
         <key>NSHumanReadableCopyright</key>
             <string>© 2026, task-app</string>
+        <key>NSCalendarsFullAccessUsageDescription</key>
+            <string>Task App writes tasks to the calendar you choose.</string>
+        <key>NSCalendarsUsageDescription</key>
+            <string>Task App writes tasks to the calendar you choose.</string>
         <key>CFBundleURLTypes</key>
         <array>
             <dict>

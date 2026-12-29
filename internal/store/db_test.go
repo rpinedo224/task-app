@@ -79,7 +79,7 @@ func TestOpenInsertListClaimReclaim(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0o644 {
+	if info.Mode().Perm() != 0o600 {
 		t.Fatalf("snapshot perm = %o", info.Mode().Perm())
 	}
 

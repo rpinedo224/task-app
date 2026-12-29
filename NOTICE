@@ -1,0 +1,23 @@
+Task App
+Copyright (c) 2026 Task App contributors
+License: MIT
+
+This product downloads and runs third-party components. Those components keep
+their own licenses.
+
+llama.cpp
+  https://github.com/ggml-org/llama.cpp
+  License: MIT
+  The installer downloads a pinned llama.cpp release from GitHub.
+
+Gemma 4 E2B IT QAT GGUF, packaged by Unsloth
+  https://huggingface.co/unsloth/gemma-4-E2B-it-qat-GGUF
+  Model terms: https://ai.google.dev/gemma/docs/gemma_4_license
+  The installer downloads a pinned model file from Hugging Face.
+
+Wails
+  https://github.com/wailsapp/wails
+  License: MIT
+
+The first install contacts go.dev, nodejs.org, GitHub, Hugging Face, and the
+npm registry.

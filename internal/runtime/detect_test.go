@@ -6,8 +6,11 @@ func TestDetectMapsHosts(t *testing.T) {
 	if got := Detect(Host{GOOS: "darwin", GOARCH: "arm64"}); got != BackendMetal {
 		t.Fatalf("apple silicon = %s", got)
 	}
-	if got := Detect(Host{GOOS: "darwin", GOARCH: "amd64"}); got != BackendHost {
+	if got := Detect(Host{GOOS: "darwin", GOARCH: "amd64"}); got != BackendCPU {
 		t.Fatalf("intel mac = %s", got)
+	}
+	if _, ok := BundleForOS(BackendCPU, "darwin", "amd64"); ok {
+		t.Fatal("intel mac has no pinned llama.cpp archive")
 	}
 	linux := Host{
 		GOOS:   "linux",

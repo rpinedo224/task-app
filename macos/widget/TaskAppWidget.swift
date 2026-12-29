@@ -114,15 +114,23 @@ private func decodeTasks(_ data: Data) -> [SnapshotTask]? {
 
 private func snapshotURLs() -> [URL] {
     var urls: [URL] = []
-    for groupID in ["P9Y469X4MQ.group.local.task-app", "group.local.task-app"] {
+    for groupID in snapshotGroupIDs() {
         if let group = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: groupID) {
             urls.append(group.appendingPathComponent("widget-snapshot.json"))
             urls.append(group.appendingPathComponent("Library/Application Support/widget-snapshot.json"))
         }
     }
     let home = FileManager.default.homeDirectoryForCurrentUser
-    urls.append(home.appendingPathComponent("Library/Group Containers/P9Y469X4MQ.group.local.task-app/widget-snapshot.json"))
-    urls.append(home.appendingPathComponent("Library/Group Containers/group.local.task-app/widget-snapshot.json"))
-    urls.append(home.appendingPathComponent("Library/Application Support/task-app/widget-snapshot.json"))
+    for groupID in snapshotGroupIDs() {
+        urls.append(home.appendingPathComponent("Library/Group Containers/\(groupID)/widget-snapshot.json"))
+    }
     return urls
+}
+
+private func snapshotGroupIDs() -> [String] {
+    var ids = ["group.local.task-app"]
+    if let group = Bundle.main.object(forInfoDictionaryKey: "TaskAppGroup") as? String, !group.isEmpty {
+        ids.insert(group, at: 0)
+    }
+    return ids
 }

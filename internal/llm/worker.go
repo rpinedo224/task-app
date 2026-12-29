@@ -3,11 +3,8 @@ package llm
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -95,7 +92,6 @@ func (w *Worker) processOne(ctx context.Context) bool {
 	finished := time.Now().UTC().Format(time.RFC3339)
 	if err != nil {
 		parsed.Fallback = err.Error()
-		w.logParse(capture, parsed, finished)
 		w.fail(ctx, capture, err, finished)
 		return true
 	}
@@ -104,37 +100,9 @@ func (w *Worker) processOne(ctx context.Context) bool {
 		w.fail(ctx, capture, err, finished)
 		return true
 	}
-	w.logParse(capture, parsed, finished)
+	slog.Info("parsed capture", "id", capture.ID, "tasks", len(parsed.Tasks), "fallback", parsed.Fallback)
 	w.afterWrite(ctx, capture.ID)
 	return true
-}
-
-func (w *Worker) logParse(capture sqlcdb.Capture, parsed ParseResult, finished string) {
-	path := filepath.Join(filepath.Dir(w.snapshotPath), "parse-log.jsonl")
-	row := map[string]any{
-		"at":          finished,
-		"capture_id":  capture.ID,
-		"raw":         capture.RawText,
-		"granularity": capture.Granularity,
-		"fallback":    parsed.Fallback,
-		"model_json":  parsed.ModelJSON,
-		"tasks":       parsed.Tasks,
-	}
-	data, err := json.Marshal(row)
-	if err != nil {
-		slog.Error("encode parse log", "err", err)
-		return
-	}
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
-	if err != nil {
-		slog.Error("open parse log", "err", err)
-		return
-	}
-	defer file.Close()
-	if _, err := file.Write(append(data, '\n')); err != nil {
-		slog.Error("write parse log", "err", err)
-	}
-	slog.Info("parsed capture", "id", capture.ID, "tasks", len(parsed.Tasks), "fallback", parsed.Fallback)
 }
 
 func (w *Worker) commit(ctx context.Context, capture sqlcdb.Capture, parsed ParseResult, now string) error {

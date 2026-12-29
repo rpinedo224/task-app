@@ -16,7 +16,7 @@ GOBIN_DIR="${HOME}/go/bin"
 LOCAL_BIN="${HOME}/.local/bin"
 
 ORIGINAL_PATH="${PATH}"
-export PATH="/opt/homebrew/bin:/usr/local/bin:${GO_ROOT}/bin:${GOBIN_DIR}:${LOCAL_BIN}:${PATH}"
+export PATH="/opt/homebrew/bin:/usr/local/bin:${HOME}/.local/node/bin:${GO_ROOT}/bin:${GOBIN_DIR}:${LOCAL_BIN}:${PATH}"
 export GOTOOLCHAIN=local
 
 log() { printf 'task-app: %s\n' "$*"; }
@@ -115,6 +115,18 @@ install_cli() {
   need_cmd "$bin" || die "${bin} install failed; add ${GOBIN_DIR} to PATH"
 }
 
+linux_pkg_cmd() {
+  if need_cmd apt-get; then
+    echo "sudo apt-get update && sudo apt-get install -y build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev libvulkan1 mesa-vulkan-drivers"
+  elif need_cmd dnf; then
+    echo "sudo dnf install -y gcc pkg-config gtk4-devel webkitgtk6.0-devel vulkan-loader mesa-vulkan-drivers"
+  elif need_cmd pacman; then
+    echo "sudo pacman -S --needed base-devel gtk4 webkitgtk-6.0 vulkan-icd-loader"
+  else
+    echo ""
+  fi
+}
+
 linux_deps_ok() {
   [[ "$(os_name)" == "linux" ]] || return 0
   local missing=()
@@ -124,29 +136,92 @@ linux_deps_ok() {
     pkg-config --exists gtk4 || missing+=("gtk4")
     pkg-config --exists webkitgtk-6.0 || missing+=("webkitgtk-6.0")
   fi
-  if ((${#missing[@]})); then
-    cat >&2 <<'EOF'
-task-app: Linux needs GTK4 and WebKitGTK 6.0 development packages.
-
-  Debian/Ubuntu 24.04+:
-    sudo apt install build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev
-
-  Fedora:
-    sudo dnf install gcc pkg-config gtk4-devel webkitgtk6.0-devel
-
-  Arch:
-    sudo pacman -S base-devel gtk4 webkitgtk-6.0
-EOF
-    die "missing Linux build dependencies: ${missing[*]}"
+  if ((${#missing[@]} == 0)); then
+    return 0
   fi
+  local cmd
+  cmd="$(linux_pkg_cmd)"
+  cat >&2 <<EOF
+task-app: Linux needs GTK4 and WebKitGTK 6.0 development packages.
+Missing: ${missing[*]}
+EOF
+  if [[ -n "$cmd" ]]; then
+    printf 'Install them now with sudo? [y/N] ' >&2
+    local answer=""
+    read -r answer || true
+    if [[ "$answer" == "y" || "$answer" == "Y" ]]; then
+      bash -lc "$cmd"
+      missing=()
+      need_cmd gcc || missing+=("gcc")
+      need_cmd pkg-config || missing+=("pkg-config")
+      if need_cmd pkg-config; then
+        pkg-config --exists gtk4 || missing+=("gtk4")
+        pkg-config --exists webkitgtk-6.0 || missing+=("webkitgtk-6.0")
+      fi
+      ((${#missing[@]} == 0)) && return 0
+    fi
+    printf '%s\n' "$cmd" >&2
+  fi
+  die "missing Linux build dependencies: ${missing[*]}"
+}
+
+macos_clt_ok() {
+  [[ "$(os_name)" == "darwin" ]] || return 0
+  if xcode-select -p >/dev/null 2>&1; then
+    return 0
+  fi
+  die "Xcode Command Line Tools are required. Install them with: xcode-select --install"
 }
 
 ensure_node() {
-  need_cmd node || die "Node 22+ is required"
-  need_cmd npm || die "npm is required"
+  if need_cmd node && need_cmd npm; then
+    local major
+    major="$(node -p 'process.versions.node.split(".")[0]')"
+    if [[ "$major" -ge 22 ]]; then
+      return 0
+    fi
+  fi
+  install_node
+  need_cmd node || die "Node 22+ install failed"
+  need_cmd npm || die "npm install failed"
   local major
   major="$(node -p 'process.versions.node.split(".")[0]')"
   [[ "$major" -ge 22 ]] || die "Node 22+ is required (found $(node --version))"
+}
+
+install_node() {
+  local version="22.14.0"
+  local os arch filename url sha tmp
+  os="$(go_os)"
+  arch="$(arch_name)"
+  case "$arch" in
+    amd64) arch="x64" ;;
+    arm64) arch="arm64" ;;
+  esac
+  filename="node-v${version}-${os}-${arch}.tar.gz"
+  url="https://nodejs.org/dist/v${version}/${filename}"
+  sha="$(curl -fsSL "https://nodejs.org/dist/v${version}/SHASUMS256.txt" | awk -v f="$filename" '$2 == f { print $1; exit }')"
+  [[ -n "$sha" ]] || die "Node checksum not found for ${filename}"
+  log "installing Node ${version} into ${HOME}/.local/node"
+  tmp="$(mktemp -d)"
+  curl -fsSL "$url" -o "${tmp}/${filename}"
+  local got
+  got="$(sha256_file "${tmp}/${filename}")"
+  [[ "$got" == "$sha" ]] || die "Node tarball checksum mismatch"
+  rm -rf "${HOME}/.local/node"
+  mkdir -p "${HOME}/.local/node"
+  tar -C "${HOME}/.local/node" --strip-components=1 -xzf "${tmp}/${filename}"
+  rm -rf "$tmp"
+  export PATH="${HOME}/.local/node/bin:${PATH}"
+}
+
+check_disk_space() {
+  local need_kb=4194304
+  local avail
+  avail="$(df -Pk "${HOME}" | awk 'NR==2 { print $4 }')"
+  if [[ -n "$avail" && "$avail" -lt "$need_kb" ]]; then
+    die "need at least 4 GB free disk space for the app, runtime, and model"
+  fi
 }
 
 LLM_MODEL="gemma-4-E2B-it-qat"
@@ -172,89 +247,30 @@ find_gguf() {
   find "$dir" -type f -name '*.gguf' | head -n 1
 }
 
-ensure_homebrew() {
-  if need_cmd brew; then
-    return 0
-  fi
-  if [[ -x /opt/homebrew/bin/brew ]]; then
-    eval "$(/opt/homebrew/bin/brew shellenv)"
-    return 0
-  fi
-  if [[ -x /usr/local/bin/brew ]]; then
-    eval "$(/usr/local/bin/brew shellenv)"
-    return 0
-  fi
-  return 1
-}
-
-install_llama_server() {
-  if need_cmd llama-server; then
-    return 0
-  fi
-  if [[ "$(os_name)" == "darwin" ]]; then
-    if ! ensure_homebrew; then
-      log "installing Homebrew so llama.cpp can be installed"
-      NONINTERACTIVE=1 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
-      ensure_homebrew || die "Homebrew install failed; install Homebrew, then rerun ./run"
-    fi
-    log "installing llama.cpp"
-    brew install llama.cpp
-  elif [[ "$(os_name)" == "linux" ]]; then
-    if ensure_homebrew; then
-      log "installing llama.cpp"
-      brew install llama.cpp
-    else
-      cat >&2 <<'EOF'
-task-app: llama-server is missing.
-Install the official llama.cpp release from:
-  https://github.com/ggml-org/llama.cpp/releases
-Then put llama-server on PATH and rerun ./run.
-EOF
-      die "llama-server is required"
-    fi
-  fi
-  need_cmd llama-server || die "llama-server install failed"
-  llama-server --version
-}
-
 llm_status() {
-  local version model endpoint
-  if need_cmd llama-server; then
-    version="$(llama-server --version 2>&1 | head -n 1)"
-    log "llama-server: installed (${version})"
-  else
-    log "llama-server: missing"
-  fi
+  local model runtime
   model="$(find_gguf || true)"
   if [[ -n "$model" ]]; then
     log "gguf model: present (${model})"
   else
     log "gguf model: missing in $(models_dir)"
   fi
-  endpoint="$(curl -fsS --max-time 0.3 "${LLM_ENDPOINT}/v1/models" 2>/dev/null || true)"
-  if [[ "$endpoint" == *"$LLM_MODEL"* ]]; then
-    log "llm endpoint: serving ${LLM_MODEL} at ${LLM_ENDPOINT}"
-  elif [[ -n "$endpoint" ]]; then
-    log "llm endpoint: reachable, but ${LLM_MODEL} is not loaded"
+  if [[ "$(os_name)" == "darwin" ]]; then
+    runtime="${HOME}/Library/Application Support/task-app/runtime"
   else
-    log "llm endpoint: ${LLM_ENDPOINT}/v1/models is unreachable"
+    runtime="${XDG_DATA_HOME:-${HOME}/.local/share}/task-app/runtime"
   fi
-}
-
-cmd_llm_serve() {
-  local model
-  if ! need_cmd llama-server; then
-    die "llama-server is not on PATH; open the app once so it can install the pinned runtime"
+  if [[ -f "${runtime}/installed.json" ]]; then
+    log "runtime receipt: present"
+  else
+    log "runtime receipt: missing"
   fi
-  model="$(find_gguf || true)"
-  if [[ -z "$model" ]]; then
-    die "no GGUF in $(models_dir); download unsloth/gemma-4-E2B-it-qat-GGUF later"
-  fi
-  exec llama-server -m "$model" --host 127.0.0.1 --port 8080 --alias "$LLM_MODEL" -c 4096 --jinja --reasoning off --chat-template-kwargs '{"enable_thinking":false}'
 }
 
 bootstrap() {
   mkdir -p "${GOBIN_DIR}" "${LOCAL_BIN}" "$(models_dir)"
+  check_disk_space
+  macos_clt_ok
   install_go
   linux_deps_ok
   ensure_node
@@ -265,6 +281,11 @@ bootstrap() {
 }
 
 frontend_install() {
+  if [[ -f frontend/package-lock.json ]]; then
+    log "installing frontend dependencies"
+    npm --prefix frontend ci
+    return
+  fi
   if [[ ! -d frontend/node_modules ]]; then
     log "installing frontend dependencies"
     npm --prefix frontend install
@@ -296,6 +317,21 @@ cmd_build() {
     codesign --force --deep -s - bin/task-app.app
     bash macos/widget/build.sh bin/task-app.app
   fi
+}
+
+setup_runtime() {
+  local bin=""
+  if [[ "$(os_name)" == "darwin" && -x "${HOME}/Applications/task-app.app/Contents/MacOS/task-app" ]]; then
+    bin="${HOME}/Applications/task-app.app/Contents/MacOS/task-app"
+  elif [[ -x "${LOCAL_BIN}/task-app" ]]; then
+    bin="${LOCAL_BIN}/task-app"
+  elif [[ -x bin/task-app ]]; then
+    bin="bin/task-app"
+  else
+    die "task-app binary not found for runtime setup"
+  fi
+  log "downloading the pinned local AI runtime and model"
+  "$bin" setup-runtime
 }
 
 stop_running_app() {
@@ -333,10 +369,11 @@ cmd_install() {
     codesign --force --deep -s - "${HOME}/Applications/task-app.app"
     bash macos/widget/build.sh "${HOME}/Applications/task-app.app"
     /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "${HOME}/Applications/task-app.app" >/dev/null 2>&1 || true
-    pluginkit -a "${HOME}/Applications/task-app.app/Contents/PlugIns/TaskAppWidget.appex" >/dev/null 2>&1 || true
-    killall TaskAppWidget >/dev/null 2>&1 || true
+    if [[ -d "${HOME}/Applications/task-app.app/Contents/PlugIns/TaskAppWidget.appex" ]]; then
+      pluginkit -a "${HOME}/Applications/task-app.app/Contents/PlugIns/TaskAppWidget.appex" >/dev/null 2>&1 || true
+      killall TaskAppWidget >/dev/null 2>&1 || true
+    fi
     touch "${HOME}/Applications/task-app.app"
-    killall Dock >/dev/null 2>&1 || true
     ln -sfn "${HOME}/Applications/task-app.app/Contents/MacOS/task-app" "${LOCAL_BIN}/task-app"
     log "installed ${HOME}/Applications/task-app.app"
   else
@@ -362,6 +399,7 @@ EOF
     log "installed ${LOCAL_BIN}/task-app"
   fi
 
+  setup_runtime
   launch_installed_app
   if [[ "$(os_name)" == "darwin" && -x "${HOME}/Applications/task-app.app/Contents/MacOS/reload-widget" ]]; then
     "${HOME}/Applications/task-app.app/Contents/MacOS/reload-widget" >/dev/null 2>&1 || true
@@ -390,26 +428,48 @@ cmd_doctor() {
 }
 
 cmd_status() {
-  bootstrap
   llm_status
+}
+
+cmd_uninstall() {
+  local purge="${1:-}"
+  stop_running_app
+  pkill -f 'llama-server' >/dev/null 2>&1 || true
+  rm -f "${LOCAL_BIN}/task-app"
+  if [[ "$(os_name)" == "darwin" ]]; then
+    rm -rf "${HOME}/Applications/task-app.app"
+  else
+    rm -f "${HOME}/.local/share/applications/task-app.desktop"
+  fi
+  if [[ "$purge" == "--purge" ]]; then
+    if [[ "$(os_name)" == "darwin" ]]; then
+      rm -rf "${HOME}/Library/Application Support/task-app" "${HOME}/Library/Caches/task-app"
+    else
+      rm -rf "${XDG_CONFIG_HOME:-${HOME}/.config}/task-app" "${XDG_DATA_HOME:-${HOME}/.local/share}/task-app"
+    fi
+    log "removed Task App and local data"
+    return
+  fi
+  log "removed Task App; user data was left in place"
 }
 
 usage() {
   cat <<'EOF'
-usage: ./run [dev|build|install|test|doctor|status|llm-serve]
+usage: ./run [install|dev|build|test|doctor|status|uninstall]
 
-  ./run install    build, install, and open task-app
-  ./run            live development app
+  ./run install    build, install, download the local AI runtime and model, and open Task App
+  ./run            show this help
+  ./run dev        live development app
   ./run build      production binary / task-app.app
   ./run test       generate, vet, race tests, frontend check
   ./run doctor     verify the local Wails toolchain
-  ./run status     report llama-server, GGUF, and endpoint readiness
-  ./run llm-serve  start llama-server with the local Gemma GGUF
+  ./run status     report runtime and model readiness
+  ./run uninstall  remove the installed app; add --purge to delete local data
 EOF
 }
 
 main() {
-  local verb="${1:-dev}"
+  local verb="${1:-help}"
   case "$verb" in
     dev) cmd_dev ;;
     build) cmd_build ;;
@@ -417,7 +477,7 @@ main() {
     test) cmd_test ;;
     doctor) cmd_doctor ;;
     status) cmd_status ;;
-    llm-serve) cmd_llm_serve ;;
+    uninstall) cmd_uninstall "${2:-}" ;;
     -h|--help|help) usage ;;
     *) usage; exit 1 ;;
   esac

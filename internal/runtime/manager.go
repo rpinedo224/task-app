@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -91,17 +90,36 @@ func (m *Manager) Stop() {
 }
 
 func (m *Manager) reuseExisting(ctx context.Context) bool {
+	key := ReadAPIKey(m.RuntimeDir)
+	if key == "" {
+		return false
+	}
 	probe := llm.NewProbe(m.Config.Endpoint, m.modelName())
+	probe.APIKey = key
 	if !probe.Ready(ctx) {
 		return false
 	}
-	m.Parser.Set(llm.ParserFromConfig(m.Config))
+	router := llm.ParserFromConfig(m.Config).(*llm.Router)
+	router.Client.APIKey = key
+	router.Probe.APIKey = key
+	m.Parser.Set(router)
 	m.set(Progress{Phase: "ready", Backend: "existing", Percent: 100, Ready: true, Endpoint: m.Config.Endpoint})
 	return true
 }
 
+func (m *Manager) Install(ctx context.Context) error {
+	if m.Host.GOOS == "" {
+		m.Host = SystemHost()
+	}
+	backend := Detect(m.Host)
+	m.set(Progress{Phase: "detect", Backend: backend, Message: setupMessage(backend, 0), Percent: 0})
+	_, _, _, err := m.install(ctx, backend)
+	return err
+}
+
 func (m *Manager) install(ctx context.Context, detected string) (string, string, string, error) {
 	if rec, err := LoadReceipt(m.RuntimeDir); err == nil && ReceiptReady(rec) {
+		_ = os.Chmod(rec.ModelPath, 0o600)
 		return rec.BinaryPath, rec.ModelPath, rec.Backend, nil
 	}
 	model, err := m.ensureModel(ctx)
@@ -110,9 +128,6 @@ func (m *Manager) install(ctx context.Context, detected string) (string, string,
 	}
 	candidates := StepDown(detected)
 	if detected == BackendHost {
-		if bin, err := exec.LookPath("llama-server"); err == nil {
-			return bin, model, BackendHost, nil
-		}
 		return "", "", "", fmt.Errorf("no pinned runtime for this host")
 	}
 	var last error
@@ -134,9 +149,6 @@ func (m *Manager) install(ctx context.Context, detected string) (string, string,
 		}
 		return bin, model, backend, nil
 	}
-	if bin, err := exec.LookPath("llama-server"); err == nil {
-		return bin, model, BackendHost, nil
-	}
 	if last == nil {
 		last = fmt.Errorf("no usable llama-server")
 	}
@@ -144,7 +156,7 @@ func (m *Manager) install(ctx context.Context, detected string) (string, string,
 }
 
 func (m *Manager) ensureBackend(ctx context.Context, backend string) (string, error) {
-	bundle, ok := BundleFor(backend, m.arch())
+	bundle, ok := BundleForOS(backend, m.Host.GOOS, m.arch())
 	if !ok {
 		return "", fmt.Errorf("no bundle for %s/%s", backend, m.arch())
 	}
@@ -182,11 +194,9 @@ func (m *Manager) ensureModel(ctx context.Context) (string, error) {
 	}
 	path := filepath.Join(dir, ModelName)
 	if info, err := os.Stat(path); err == nil && info.Size() == ModelSize {
-		if rec, err := LoadReceipt(m.RuntimeDir); err == nil && rec.ModelSHA == ModelSHA && rec.ModelPath == path {
-			return path, nil
-		}
 		m.set(Progress{Phase: "verify-model", Percent: 90, Message: "Checking local AI model"})
 		if VerifySHA256(path, ModelSHA) == nil {
+			_ = os.Chmod(path, 0o600)
 			return path, nil
 		}
 	}

@@ -70,6 +70,14 @@ func PortFree(port int) bool {
 	return true
 }
 
+func ReadAPIKey(dir string) string {
+	data, err := os.ReadFile(filepath.Join(dir, "session.key"))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(data))
+}
+
 func NewAPIKey(dir string) (string, string, error) {
 	var raw [16]byte
 	if _, err := rand.Read(raw[:]); err != nil {
@@ -112,15 +120,18 @@ func StartSidecar(bin, model, dir, host string, port int, alias, keyFile, logPat
 		if err != nil {
 			return nil, err
 		}
+		_ = os.Chmod(logPath, 0o600)
 		cmd.Stdout = logFile
 		cmd.Stderr = logFile
 	} else {
 		cmd.Stdout = io.Discard
 		cmd.Stderr = io.Discard
 	}
+	stopRememberedSidecar(dir)
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
+	rememberSidecar(dir, cmd.Process.Pid)
 	return &Sidecar{cmd: cmd, owned: true, keyFile: keyFile}, nil
 }
 
@@ -139,5 +150,8 @@ func (s *Sidecar) Stop() {
 	case <-time.After(3 * time.Second):
 		_ = s.cmd.Process.Kill()
 		<-done
+	}
+	if s.cmd.Dir != "" {
+		stopRememberedSidecar(s.cmd.Dir)
 	}
 }

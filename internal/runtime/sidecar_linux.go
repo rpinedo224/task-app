@@ -10,3 +10,7 @@ import (
 func setDeathSignal(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGTERM}
 }
+
+func rememberSidecar(string, int) {}
+
+func stopRememberedSidecar(string) {}

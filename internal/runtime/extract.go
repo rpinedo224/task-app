@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"golang.org/x/sys/unix"
 )
 
 func ExtractTarGz(archive, dest string) error {
@@ -24,6 +26,7 @@ func ExtractTarGz(archive, dest string) error {
 	if err := os.MkdirAll(dest, 0o700); err != nil {
 		return err
 	}
+	cleanDest := filepath.Clean(dest)
 	tr := tar.NewReader(gz)
 	for {
 		hdr, err := tr.Next()
@@ -40,8 +43,8 @@ func ExtractTarGz(archive, dest string) error {
 		if strings.HasPrefix(name, "..") {
 			return fmt.Errorf("refusing tar path %s", hdr.Name)
 		}
-		target := filepath.Join(dest, name)
-		if !strings.HasPrefix(target, filepath.Clean(dest)+string(os.PathSeparator)) && target != filepath.Clean(dest) {
+		target := filepath.Join(cleanDest, name)
+		if !insideDir(cleanDest, target) {
 			return fmt.Errorf("refusing tar path %s", hdr.Name)
 		}
 		switch hdr.Typeflag {
@@ -59,15 +62,7 @@ func ExtractTarGz(archive, dest string) error {
 			} else {
 				mode = 0o600
 			}
-			out, err := os.OpenFile(target, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, mode)
-			if err != nil {
-				return err
-			}
-			if _, err := io.Copy(out, tr); err != nil {
-				_ = out.Close()
-				return err
-			}
-			if err := out.Close(); err != nil {
+			if err := writeExtractedFile(target, mode, tr); err != nil {
 				return err
 			}
 		case tar.TypeSymlink:
@@ -82,12 +77,41 @@ func ExtractTarGz(archive, dest string) error {
 				return err
 			}
 		case tar.TypeLink:
-			link := filepath.Join(dest, filepath.Clean(hdr.Linkname))
+			linkName := filepath.Clean(hdr.Linkname)
+			if filepath.IsAbs(hdr.Linkname) || strings.HasPrefix(linkName, "..") {
+				return fmt.Errorf("refusing tar hardlink %s", hdr.Name)
+			}
+			link := filepath.Join(cleanDest, linkName)
+			if !insideDir(cleanDest, link) {
+				return fmt.Errorf("refusing tar hardlink %s", hdr.Name)
+			}
+			if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+				return err
+			}
+			_ = os.Remove(target)
 			if err := os.Link(link, target); err != nil {
 				return err
 			}
 		}
 	}
+}
+
+func insideDir(dest, target string) bool {
+	return target == dest || strings.HasPrefix(target, dest+string(os.PathSeparator))
+}
+
+func writeExtractedFile(target string, mode os.FileMode, src io.Reader) error {
+	_ = os.Remove(target)
+	fd, err := unix.Open(target, unix.O_CREAT|unix.O_TRUNC|unix.O_WRONLY|unix.O_NOFOLLOW, uint32(mode))
+	if err != nil {
+		return err
+	}
+	out := os.NewFile(uintptr(fd), target)
+	if _, err := io.Copy(out, src); err != nil {
+		_ = out.Close()
+		return err
+	}
+	return out.Close()
 }
 
 func FindLlamaServer(root string) (string, error) {

@@ -23,6 +23,7 @@ import "C"
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"unsafe"
 )
 
@@ -36,7 +37,7 @@ func WidgetGroupSnapshotPaths() []string {
 		seen[path] = true
 		paths = append(paths, path)
 	}
-	for _, groupID := range []string{"P9Y469X4MQ.group.local.task-app", "group.local.task-app"} {
+	for _, groupID := range widgetGroupIDs() {
 		cID := C.CString(groupID)
 		cPath := C.groupContainerPath(cID)
 		C.free(unsafe.Pointer(cID))
@@ -50,9 +51,31 @@ func WidgetGroupSnapshotPaths() []string {
 		}
 	}
 	if home, err := os.UserHomeDir(); err == nil {
-		add(filepath.Join(home, "Library/Group Containers/P9Y469X4MQ.group.local.task-app/widget-snapshot.json"))
-		add(filepath.Join(home, "Library/Group Containers/P9Y469X4MQ.group.local.task-app/Library/Application Support/widget-snapshot.json"))
-		add(filepath.Join(home, "Library/Group Containers/group.local.task-app/widget-snapshot.json"))
+		for _, groupID := range widgetGroupIDs() {
+			add(filepath.Join(home, "Library/Group Containers", groupID, "widget-snapshot.json"))
+			add(filepath.Join(home, "Library/Group Containers", groupID, "Library/Application Support/widget-snapshot.json"))
+		}
 	}
 	return paths
+}
+
+func widgetGroupIDs() []string {
+	ids := []string{"group.local.task-app"}
+	if team := widgetTeamID(); team != "" {
+		ids = append([]string{team + ".group.local.task-app"}, ids...)
+	}
+	return ids
+}
+
+func widgetTeamID() string {
+	if team := strings.TrimSpace(os.Getenv("TASK_APP_TEAM_ID")); team != "" {
+		return team
+	}
+	if exe, err := os.Executable(); err == nil {
+		data, err := os.ReadFile(filepath.Join(filepath.Dir(exe), "..", "Resources", "team-id"))
+		if err == nil {
+			return strings.TrimSpace(string(data))
+		}
+	}
+	return ""
 }

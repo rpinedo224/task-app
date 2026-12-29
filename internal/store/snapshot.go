@@ -113,7 +113,7 @@ func notStartedToday(task sqlcdb.Task, firstState, today string, now time.Time) 
 
 func writeSnapshotFile(path string, data []byte) error {
 	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
 	tmp, err := os.CreateTemp(dir, "widget-snapshot-*.tmp")
@@ -122,7 +122,7 @@ func writeSnapshotFile(path string, data []byte) error {
 	}
 	tmpName := tmp.Name()
 	defer os.Remove(tmpName)
-	if err := tmp.Chmod(0o644); err != nil {
+	if err := tmp.Chmod(0o600); err != nil {
 		_ = tmp.Close()
 		return err
 	}
@@ -136,7 +136,7 @@ func writeSnapshotFile(path string, data []byte) error {
 	if err := os.Rename(tmpName, path); err != nil {
 		return err
 	}
-	return os.Chmod(path, 0o644)
+	return os.Chmod(path, 0o600)
 }
 
 func NullString(v sql.NullString) *string {
