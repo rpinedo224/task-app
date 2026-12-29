@@ -37,9 +37,22 @@ func (s *Store) NormalizeDays(ctx context.Context) error {
 		if end < start {
 			end = start
 		}
+		startValue := start
+		endValue := end
+		if start == end && task.StartsAt.Valid && days.HasTime(task.StartsAt.String) {
+			if stampTime, ok := days.ParseStamp(task.StartsAt.String, now); ok {
+				startValue = days.CombineDayTime(start, stampTime.Hour(), stampTime.Minute(), now)
+				endValue = startValue
+				if task.DueAt.Valid && days.HasTime(task.DueAt.String) {
+					if dueTime, ok := days.ParseStamp(task.DueAt.String, now); ok {
+						endValue = days.CombineDayTime(end, dueTime.Hour(), dueTime.Minute(), now)
+					}
+				}
+			}
+		}
 		if err := s.WriteQ.UpdateTaskDates(ctx, sqlcdb.UpdateTaskDatesParams{
-			StartsAt:  sql.NullString{String: start, Valid: true},
-			DueAt:     sql.NullString{String: end, Valid: true},
+			StartsAt:  sql.NullString{String: startValue, Valid: true},
+			DueAt:     sql.NullString{String: endValue, Valid: true},
 			UpdatedAt: stamp,
 			ID:        task.ID,
 		}); err != nil {

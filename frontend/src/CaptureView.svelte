@@ -2,7 +2,6 @@
   import { onMount } from "svelte";
   import { Window } from "@wailsio/runtime";
   import { TaskService } from "../bindings/task-app/internal/service";
-  import CheckIcon from "./CheckIcon.svelte";
 
   let input = $state("");
   let error = $state("");
@@ -29,7 +28,13 @@
     }
   }
 
+  async function goToApp() {
+    await TaskService.ShowMain();
+    await Window.Hide();
+  }
+
   onMount(() => {
+    document.documentElement.classList.add("capture");
     field?.focus();
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
@@ -38,12 +43,14 @@
       }
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return () => {
+      document.documentElement.classList.remove("capture");
+      window.removeEventListener("keydown", onKey);
+    };
   });
 </script>
 
 <main>
-  <CheckIcon size={20} />
   <form
     onsubmit={(event) => {
       event.preventDefault();
@@ -54,10 +61,10 @@
       bind:this={field}
       bind:value={input}
       maxlength="4000"
-      placeholder="Quick capture"
       autocomplete="off"
     />
-    <button type="submit" disabled={busy}>Add</button>
+    <button type="submit" disabled={busy || input.trim() === ""}>Capture</button>
+    <button type="button" onclick={() => void goToApp()}>Go to app</button>
   </form>
   {#if error}
     <p>{error}</p>
@@ -67,38 +74,45 @@
 <style>
   main {
     display: flex;
-    align-items: center;
-    gap: 0.65rem;
-    padding: 1rem;
+    flex-direction: column;
+    justify-content: center;
+    height: 100%;
+    padding: 0.7rem 0.8rem;
   }
   form {
     display: flex;
-    flex: 1;
-    gap: 0.5rem;
+    align-items: center;
+    gap: 0.45rem;
   }
   input {
     flex: 1;
-    padding: 0.7rem;
+    min-width: 0;
+    padding: 0.45rem 0.6rem;
     border: 1px solid var(--border);
     border-radius: 8px;
     background: var(--surface);
     color: inherit;
+    font-size: var(--font-body);
   }
   input:focus {
     outline: 1px solid var(--text);
     outline-offset: 1px;
   }
   button {
-    padding: 0.7rem 0.9rem;
-    border: 0;
-    border-radius: 8px;
-    background: var(--text);
-    color: var(--inverse);
+    padding: 0.4rem 0.65rem;
+    border: 1px solid rgb(245 245 245 / 0.18);
+    border-radius: 6px;
+    background: rgb(245 245 245 / 0.08);
+    color: var(--text);
+    font-size: var(--font-meta);
+    white-space: nowrap;
   }
   button:disabled {
-    opacity: 0.5;
+    opacity: 0.4;
   }
   p {
-    color: var(--text);
+    margin: 0.35rem 0 0;
+    color: var(--muted);
+    font-size: var(--font-meta);
   }
 </style>

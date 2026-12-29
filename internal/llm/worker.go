@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"task-app/internal/days"
 	"task-app/internal/store"
 	"task-app/internal/store/sqlcdb"
 )
@@ -164,12 +165,10 @@ func insertExtracted(ctx context.Context, q *sqlcdb.Queries, capture sqlcdb.Capt
 		return sqlcdb.Task{}, err
 	}
 	nowTime := time.Now()
-	start := llmDay(item.StartsAt, item.DueAt, item.TimePhrase, item.SourceQuote, item.Title, nowTime)
+	start := llmStamp(item.StartsAt, item.DueAt, item.TimePhrase, item.SourceQuote, item.Title, nowTime)
 	due := start
 	if item.DueAt != nil && *item.DueAt != "" {
-		if day := LocalDay(*item.DueAt, nowTime); day != "" {
-			due = day
-		}
+		due = *item.DueAt
 	}
 	if parent.Valid {
 		parentTask, err := q.GetTask(ctx, parent.String)
@@ -246,16 +245,12 @@ func (w *Worker) afterWrite(ctx context.Context, id string) {
 	}
 }
 
-func llmDay(starts, due *string, phrase, quote, title string, now time.Time) string {
+func llmStamp(starts, due *string, phrase, quote, title string, now time.Time) string {
 	if starts != nil && *starts != "" {
-		if day := LocalDay(*starts, now); day != "" {
-			return day
-		}
+		return *starts
 	}
 	if due != nil && *due != "" {
-		if day := LocalDay(*due, now); day != "" {
-			return day
-		}
+		return *due
 	}
 	source := phrase
 	if strings.TrimSpace(source) == "" {
@@ -264,7 +259,13 @@ func llmDay(starts, due *string, phrase, quote, title string, now time.Time) str
 	if strings.TrimSpace(source) == "" {
 		source = title
 	}
-	return ResolveTextDays(source, now, true).Start
+	span := ResolveTextDays(source, now, true)
+	if span.Start == span.End {
+		if clock, ok := ResolveClockSpan(source); ok {
+			return days.CombineDayTime(span.Start, clock.StartHour, clock.StartMin, now)
+		}
+	}
+	return span.Start
 }
 
 func backoff(retry int64) time.Duration {

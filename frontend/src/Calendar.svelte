@@ -83,13 +83,13 @@
   }
   .head span {
     text-align: center;
-    font-size: 0.82rem;
+    font-size: var(--font-meta);
   }
   .week span,
   .grid span,
   .grid button {
     text-align: center;
-    font-size: 0.75rem;
+    font-size: var(--font-small);
   }
   .grid button {
     padding: 0.28rem 0;

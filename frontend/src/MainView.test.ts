@@ -215,6 +215,49 @@ describe("MainView", () => {
     expect(setPosition).toHaveBeenCalledWith(528, 170);
   });
 
+  it("shows a clock time next to a timed task title", async () => {
+    const today = localToday();
+    listBoard.mockResolvedValue(
+      board([
+        task("call dentist", {
+          starts_at: { String: `${today}T15:00:00`, Valid: true },
+          due_at: { String: `${today}T16:00:00`, Valid: true },
+        }),
+      ]),
+    );
+    render(MainView);
+    expect(await screen.findByText("call dentist")).toBeInTheDocument();
+    expect(document.querySelector(".time")?.textContent).toMatch(/3:00/);
+    expect(document.querySelector(".time")?.textContent).toMatch(/4:00/);
+  });
+
+  it("shows and saves clock times in the task editor", async () => {
+    const user = userEvent.setup();
+    const today = localToday();
+    listBoard.mockResolvedValue(
+      board([
+        task("call dentist", {
+          starts_at: { String: `${today}T15:00:00`, Valid: true },
+          due_at: { String: `${today}T16:00:00`, Valid: true },
+        }),
+      ]),
+    );
+    render(MainView);
+    await user.click(await screen.findByRole("button", { name: "Edit task" }));
+    expect(screen.getByLabelText("Start time")).toHaveValue("15:00");
+    expect(screen.getByLabelText("End time")).toHaveValue("16:00");
+    await user.clear(screen.getByLabelText("Start time"));
+    await user.type(screen.getByLabelText("Start time"), "17:30");
+    await user.clear(screen.getByLabelText("End time"));
+    await user.type(screen.getByLabelText("End time"), "18:15");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(updateTask).toHaveBeenCalled());
+    expect(updateTask.mock.calls[0][0]).toMatchObject({
+      starts_at: `${today}T17:30:00`,
+      due_at: `${today}T18:15:00`,
+    });
+  });
+
   it("groups today's tasks under states", async () => {
     listBoard.mockResolvedValue(board([task("buy milk")]));
     render(MainView);
@@ -280,6 +323,8 @@ describe("MainView", () => {
     expect(screen.getByRole("button", { name: "Edit states" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Calendar" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Edit states" }));
+    expect(screen.getByRole("button", { name: "Edit states" })).toBeInTheDocument();
+    expect(screen.getByText("Menu")).toBeInTheDocument();
     expect(screen.getByText("Not started")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
     const head = document.querySelector(".states-head");
@@ -291,11 +336,24 @@ describe("MainView", () => {
     expect(screen.queryByRole("button", { name: "Close states" })).toBeNull();
   });
 
+  it("closes the hamburger when the dimmed task column is clicked", async () => {
+    const user = userEvent.setup();
+    const { container } = render(MainView);
+    await user.click(await screen.findByRole("button", { name: "Menu" }));
+    expect(screen.getByText("Menu")).toBeInTheDocument();
+    const dim = container.querySelector(".tasks-dim") as HTMLButtonElement;
+    expect(dim).not.toBeNull();
+    await user.click(dim);
+    expect(screen.queryByText("Menu")).toBeNull();
+    expect(container.querySelector(".tasks-dim")).toBeNull();
+  });
+
   it("opens calendar setup from the hamburger menu", async () => {
     const user = userEvent.setup();
     render(MainView);
     await user.click(await screen.findByRole("button", { name: "Menu" }));
     await user.click(screen.getByRole("button", { name: "Calendar" }));
+    expect(screen.getByRole("button", { name: "Calendar" })).toBeInTheDocument();
     expect(await screen.findByRole("button", { name: "Close calendar" })).toBeInTheDocument();
     expect(screen.getByLabelText("Send events to")).toBeInTheDocument();
     expect(screen.getByRole("option", { name: "Home · iCloud" })).toBeInTheDocument();
@@ -379,6 +437,16 @@ describe("MainView", () => {
     await user.type(input, "  buy milk  ");
     await user.click(screen.getByRole("button", { name: "Capture" }));
     await waitFor(() => expect(capture).toHaveBeenCalledWith("buy milk"));
+    expect(input).toHaveValue("");
+  });
+
+  it("captures from the main input when Enter is pressed", async () => {
+    const user = userEvent.setup();
+    render(MainView);
+    const input = screen.getByRole("textbox");
+    await user.type(input, "call mom");
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(capture).toHaveBeenCalledWith("call mom"));
     expect(input).toHaveValue("");
   });
 

@@ -73,8 +73,16 @@ export function SetCalendarID(id: string): $CancellablePromise<$models.CalendarS
     return $Call.ByID(782133089, id);
 }
 
+export function SetShowMain(show: any): $CancellablePromise<void> {
+    return $Call.ByID(2927362286, show);
+}
+
 export function SetSkipDeleteConfirm(skip: boolean): $CancellablePromise<void> {
     return $Call.ByID(1528713862, skip);
+}
+
+export function ShowMain(): $CancellablePromise<void> {
+    return $Call.ByID(3439586958);
 }
 
 export function SkipDeleteConfirm(): $CancellablePromise<boolean> {

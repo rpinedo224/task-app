@@ -54,6 +54,14 @@ ORDER BY parent_task_id IS NOT NULL, sort_order ASC, created_at ASC;
 SELECT * FROM tasks
 WHERE deleted_at IS NULL;
 
+-- name: ListAllTasks :many
+SELECT * FROM tasks;
+
+-- name: UpdateTaskExternalRefs :exec
+UPDATE tasks
+SET external_refs = ?, updated_at = ?
+WHERE id = ?;
+
 -- name: UpdateTaskFields :one
 UPDATE tasks
 SET title = ?, category = ?, priority = ?, due_at = ?,

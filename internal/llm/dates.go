@@ -17,7 +17,9 @@ var (
 	newYearEve   = regexp.MustCompile(`(?i)\bnew\s+year(?:'?s)?\s+eve\b`)
 	newYearDay   = regexp.MustCompile(`(?i)\bnew\s+year(?:'?s)?(?:\s+day)?\b`)
 	rangeSplit = regexp.MustCompile(`(?i)\b(?:through|until|to)\b`)
-	clockPhrase  = regexp.MustCompile(`\b(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b`)
+	clockToken   = regexp.MustCompile(`(?i)(?:\b(from|at)\s+)?\b(\d{1,2})(?::(\d{2}))?(?:\s*(am|pm))?\b`)
+	clockRange   = regexp.MustCompile(`(?i)\b(?:from\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*(?:-|–|to)\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b`)
+	namedClock   = regexp.MustCompile(`(?i)\b(noon|midnight)\b`)
 	weekdayOrder = []struct {
 		name    string
 		weekday time.Weekday
@@ -69,16 +71,226 @@ func ResolveTasks(tasks []ParsedTask, now time.Time) error {
 		span := ResolveTextDays(source, now, true)
 		start := span.Start
 		end := span.End
+		if start == end {
+			clockSource := clockText(tasks[i])
+			if clock, ok := ResolveClockSpan(clockSource); ok {
+				start = days.CombineDayTime(span.Start, clock.StartHour, clock.StartMin, now)
+				endStamp, _ := days.ParseStamp(start, now)
+				if clock.HasEnd {
+					end = days.CombineDayTime(span.Start, clock.EndHour, clock.EndMin, now)
+					if endStampEnd, ok := days.ParseStamp(end, now); ok && !endStampEnd.After(endStamp) {
+						end = endStampEnd.Add(24 * time.Hour).Format(time.RFC3339)
+					}
+				} else {
+					end = endStamp.Add(time.Hour).Format(time.RFC3339)
+				}
+			}
+		}
 		tasks[i].StartsAt = &start
 		tasks[i].DueAt = &end
 		for j := range tasks[i].Subtasks {
-			childStart := span.Start
-			childEnd := span.End
+			childStart := start
+			childEnd := end
 			tasks[i].Subtasks[j].StartsAt = &childStart
 			tasks[i].Subtasks[j].DueAt = &childEnd
 		}
 	}
 	return nil
+}
+
+type ClockSpan struct {
+	StartHour int
+	StartMin  int
+	EndHour   int
+	EndMin    int
+	HasEnd    bool
+}
+
+func clockText(task ParsedTask) string {
+	for _, value := range []string{task.TimePhrase, task.SourceQuote, task.Title} {
+		if _, ok := ResolveClockSpan(value); ok {
+			return value
+		}
+	}
+	return task.TimePhrase
+}
+
+func ResolveClock(text string) (int, int, bool) {
+	clock, ok := ResolveClockSpan(text)
+	if !ok {
+		return 0, 0, false
+	}
+	return clock.StartHour, clock.StartMin, true
+}
+
+func ResolveClockSpan(text string) (ClockSpan, bool) {
+	clean := normalizeClockText(text)
+	if clean == "" {
+		return ClockSpan{}, false
+	}
+	if span, ok := parseClockRange(clean); ok {
+		return span, true
+	}
+	if named := namedClock.FindStringSubmatchIndex(clean); named != nil {
+		hour := 12
+		if clean[named[2]:named[3]] == "midnight" {
+			hour = 0
+		}
+		if clock, ok := firstClockToken(clean); ok {
+			tokenAt := clockToken.FindStringIndex(clean)
+			if tokenAt != nil && tokenAt[0] < named[0] {
+				return ClockSpan{StartHour: clock.hour, StartMin: clock.minute}, true
+			}
+		}
+		return ClockSpan{StartHour: hour, StartMin: 0}, true
+	}
+	clock, ok := firstClockToken(clean)
+	if !ok {
+		return ClockSpan{}, false
+	}
+	return ClockSpan{StartHour: clock.hour, StartMin: clock.minute}, true
+}
+
+type clockMatch struct {
+	hour   int
+	minute int
+}
+
+func normalizeClockText(text string) string {
+	lower := strings.ToLower(strings.TrimSpace(text))
+	lower = strings.ReplaceAll(lower, "a.m.", "am")
+	lower = strings.ReplaceAll(lower, "p.m.", "pm")
+	lower = strings.ReplaceAll(lower, "a.m", "am")
+	lower = strings.ReplaceAll(lower, "p.m", "pm")
+	return lower
+}
+
+func parseClockRange(text string) (ClockSpan, bool) {
+	match := clockRange.FindStringSubmatch(text)
+	if match == nil {
+		return ClockSpan{}, false
+	}
+	startMeridiem := match[3]
+	endMeridiem := match[6]
+	if startMeridiem == "" && endMeridiem == "" && match[2] == "" && match[5] == "" {
+		return ClockSpan{}, false
+	}
+	if startMeridiem == "" {
+		startMeridiem = endMeridiem
+	}
+	startHour, startMin, ok := parseClockParts(match[1], match[2], startMeridiem, false, match[2] != "")
+	if !ok {
+		return ClockSpan{}, false
+	}
+	endHour, endMin, ok := parseClockParts(match[4], match[5], endMeridiem, false, match[5] != "")
+	if !ok {
+		return ClockSpan{}, false
+	}
+	if startMeridiem == "pm" && endMeridiem == "pm" && startHour > endHour {
+		startHour -= 12
+	}
+	return ClockSpan{StartHour: startHour, StartMin: startMin, EndHour: endHour, EndMin: endMin, HasEnd: true}, true
+}
+
+func firstClockToken(text string) (clockMatch, bool) {
+	indexes := clockToken.FindAllStringSubmatchIndex(text, -1)
+	for _, index := range indexes {
+		prefix := ""
+		if index[2] >= 0 {
+			prefix = text[index[2]:index[3]]
+		}
+		hourText := text[index[4]:index[5]]
+		minuteText := ""
+		if index[6] >= 0 {
+			minuteText = text[index[6]:index[7]]
+		}
+		meridiem := ""
+		if index[8] >= 0 {
+			meridiem = text[index[8]:index[9]]
+		}
+		if meridiem == "" && minuteText == "" && prefix == "" {
+			continue
+		}
+		if prefix == "at" && meridiem == "" && minuteText == "" && !clockFollowedByTimeContext(text[index[1]:]) {
+			continue
+		}
+		hour, minute, ok := parseClockParts(hourText, minuteText, meridiem, prefix != "", minuteText != "")
+		if !ok {
+			continue
+		}
+		return clockMatch{hour: hour, minute: minute}, true
+	}
+	return clockMatch{}, false
+}
+
+func clockFollowedByTimeContext(rest string) bool {
+	rest = strings.TrimSpace(rest)
+	if rest == "" {
+		return true
+	}
+	for _, word := range []string{"today", "tomorrow", "tonight", "on", "this", "next", "sharp"} {
+		if rest == word || strings.HasPrefix(rest, word+" ") {
+			return true
+		}
+	}
+	for _, item := range weekdayOrder {
+		if rest == item.name || strings.HasPrefix(rest, item.name+" ") {
+			return true
+		}
+	}
+	return false
+}
+
+func parseClockParts(hourText, minuteText, meridiem string, bareAt, hasColon bool) (int, int, bool) {
+	hour, err := strconv.Atoi(hourText)
+	if err != nil {
+		return 0, 0, false
+	}
+	minute := 0
+	if minuteText != "" {
+		minute, err = strconv.Atoi(minuteText)
+		if err != nil {
+			return 0, 0, false
+		}
+	}
+	if minute > 59 {
+		return 0, 0, false
+	}
+	switch meridiem {
+	case "am", "pm":
+		if hour < 1 || hour > 12 {
+			return 0, 0, false
+		}
+		if meridiem == "pm" && hour < 12 {
+			hour += 12
+		}
+		if meridiem == "am" && hour == 12 {
+			hour = 0
+		}
+		return hour, minute, true
+	}
+	if hasColon {
+		if hour > 23 {
+			return 0, 0, false
+		}
+		return hour, minute, true
+	}
+	if !bareAt {
+		return 0, 0, false
+	}
+	if hour >= 13 && hour <= 23 {
+		return hour, minute, true
+	}
+	if hour == 12 {
+		return 12, minute, true
+	}
+	if hour >= 1 && hour <= 6 {
+		return hour + 12, minute, true
+	}
+	if hour >= 7 && hour <= 11 {
+		return hour, minute, true
+	}
+	return 0, 0, false
 }
 
 func ResolveTextDays(text string, now time.Time, mixedToToday bool) DayRange {

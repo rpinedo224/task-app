@@ -39,11 +39,22 @@ type TaskService struct {
 	backupDir    string
 	configPath   string
 	trainCheck   func()
+	showMain     func()
 }
 
 func (s *TaskService) checkTrain() {
 	if s.trainCheck != nil {
 		s.trainCheck()
+	}
+}
+
+func (s *TaskService) SetShowMain(show func()) {
+	s.showMain = show
+}
+
+func (s *TaskService) ShowMain() {
+	if s.showMain != nil {
+		s.showMain()
 	}
 }
 
@@ -68,10 +79,20 @@ func (s *TaskService) ServiceStartup(ctx context.Context, _ application.ServiceO
 			app.Event.Emit("tasks:updated", id)
 		}
 		s.checkTrain()
+		go func() {
+			if err := SyncCalendar(context.Background(), s.store, s.configPath); err != nil {
+				slog.Error("sync calendar", "err", err)
+			}
+		}()
 	})
 	go worker.Run(runCtx)
 	go s.backupLoop(runCtx)
 	s.checkTrain()
+	go func() {
+		if err := SyncCalendar(context.Background(), s.store, s.configPath); err != nil {
+			slog.Error("sync calendar", "err", err)
+		}
+	}()
 	return nil
 }
 
@@ -583,7 +604,16 @@ func (s *TaskService) SetCalendarID(ctx context.Context, id string) (CalendarSet
 			return CalendarSetup{}, err
 		}
 	}
-	return s.calendarSetup(false)
+	setup, err := s.calendarSetup(false)
+	if err != nil {
+		return CalendarSetup{}, err
+	}
+	go func() {
+		if err := SyncCalendar(context.Background(), s.store, s.configPath); err != nil {
+			slog.Error("sync calendar", "err", err)
+		}
+	}()
+	return setup, nil
 }
 
 func (s *TaskService) calendarSetup(request bool) (CalendarSetup, error) {
@@ -689,24 +719,68 @@ func (s *TaskService) editDays(current sqlcdb.Task, edit TaskEdit) (string, stri
 	if current.DueAt.Valid && current.DueAt.String != "" {
 		end = current.DueAt.String
 	}
+	startIn := start
+	endIn := end
 	if edit.StartsAt != nil {
-		if day := days.LocalDay(*edit.StartsAt, now); day != "" {
-			start = day
-		} else {
-			start = today
-		}
+		startIn = strings.TrimSpace(*edit.StartsAt)
 	}
 	if edit.DueAt != nil {
-		if day := days.LocalDay(*edit.DueAt, now); day != "" {
-			end = day
-		} else {
-			end = start
-		}
+		endIn = strings.TrimSpace(*edit.DueAt)
 	} else if edit.StartsAt != nil {
-		end = start
+		endIn = startIn
 	}
-	if end < start {
+	startDay := days.LocalDay(startIn, now)
+	endDay := days.LocalDay(endIn, now)
+	if startDay == "" {
+		startDay = today
+	}
+	if endDay == "" {
+		endDay = startDay
+	}
+	if endDay < startDay {
 		return "", "", errors.New("end date is before start date")
+	}
+	if startDay != endDay {
+		return startDay, endDay, nil
+	}
+	startHasTime := edit.StartsAt != nil && days.HasTime(startIn)
+	endHasTime := edit.DueAt != nil && days.HasTime(endIn)
+	if edit.StartsAt == nil && edit.DueAt == nil {
+		startHasTime = days.HasTime(start)
+		endHasTime = days.HasTime(end)
+		startIn = start
+		endIn = end
+	}
+	if !startHasTime && !endHasTime {
+		return startDay, endDay, nil
+	}
+	startStamp, startOK := days.ParseStamp(startIn, now)
+	if !startHasTime || !startOK {
+		if current.StartsAt.Valid {
+			startStamp, startOK = days.ParseStamp(current.StartsAt.String, now)
+			startHasTime = startOK && days.HasTime(current.StartsAt.String)
+		}
+	}
+	if !startHasTime || !startOK {
+		return startDay, endDay, nil
+	}
+	start = days.CombineDayTime(startDay, startStamp.Hour(), startStamp.Minute(), now)
+	end = start
+	if endHasTime {
+		if due, ok := days.ParseStamp(endIn, now); ok {
+			end = days.CombineDayTime(endDay, due.Hour(), due.Minute(), now)
+		}
+	} else if edit.DueAt == nil && current.DueAt.Valid && days.HasTime(current.DueAt.String) {
+		if due, ok := days.ParseStamp(current.DueAt.String, now); ok {
+			end = days.CombineDayTime(endDay, due.Hour(), due.Minute(), now)
+		}
+	} else if stamp, ok := days.ParseStamp(start, now); ok {
+		end = stamp.Add(time.Hour).Format(time.RFC3339)
+	}
+	if endStamp, ok := days.ParseStamp(end, now); ok {
+		if startAt, ok := days.ParseStamp(start, now); ok && endStamp.Before(startAt) {
+			return "", "", errors.New("end time is before start time")
+		}
 	}
 	return start, end, nil
 }
@@ -794,6 +868,11 @@ func (s *TaskService) changed(id string) {
 	if app := application.Get(); app != nil {
 		app.Event.Emit("tasks:updated", id)
 	}
+	go func() {
+		if err := SyncCalendar(context.Background(), s.store, s.configPath); err != nil {
+			slog.Error("sync calendar", "err", err)
+		}
+	}()
 }
 
 func Capture(ctx context.Context, st *store.Store, snapshotPath, rawInput string) (sqlcdb.Capture, error) {

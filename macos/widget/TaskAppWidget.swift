@@ -62,6 +62,7 @@ struct TaskAppWidgetView: View {
         .containerBackground(for: .widget) {
             Color(nsColor: .windowBackgroundColor)
         }
+        .widgetURL(URL(string: "taskapp://capture"))
     }
 
     private var visibleTasks: [SnapshotTask] {

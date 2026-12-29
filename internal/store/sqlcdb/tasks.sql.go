@@ -361,6 +361,59 @@ func (q *Queries) ListActiveTasks(ctx context.Context, status string) ([]Task, e
 	return items, nil
 }
 
+const listAllTasks = `-- name: ListAllTasks :many
+SELECT id, raw_input, title, category, priority, due_at, status, ai_status, ai_error, retry_count, next_run_at, external_refs, created_at, updated_at, deleted_at, capture_id, parent_task_id, sort_order, source_quote, time_phrase, user_edited, state_id, description, starts_at, finished_at FROM tasks
+`
+
+func (q *Queries) ListAllTasks(ctx context.Context) ([]Task, error) {
+	rows, err := q.db.QueryContext(ctx, listAllTasks)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Task{}
+	for rows.Next() {
+		var i Task
+		if err := rows.Scan(
+			&i.ID,
+			&i.RawInput,
+			&i.Title,
+			&i.Category,
+			&i.Priority,
+			&i.DueAt,
+			&i.Status,
+			&i.AiStatus,
+			&i.AiError,
+			&i.RetryCount,
+			&i.NextRunAt,
+			&i.ExternalRefs,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.DeletedAt,
+			&i.CaptureID,
+			&i.ParentTaskID,
+			&i.SortOrder,
+			&i.SourceQuote,
+			&i.TimePhrase,
+			&i.UserEdited,
+			&i.StateID,
+			&i.Description,
+			&i.StartsAt,
+			&i.FinishedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAllVisibleTasks = `-- name: ListAllVisibleTasks :many
 SELECT id, raw_input, title, category, priority, due_at, status, ai_status, ai_error, retry_count, next_run_at, external_refs, created_at, updated_at, deleted_at, capture_id, parent_task_id, sort_order, source_quote, time_phrase, user_edited, state_id, description, starts_at, finished_at FROM tasks
 WHERE deleted_at IS NULL
@@ -708,6 +761,23 @@ func (q *Queries) UpdateTaskDates(ctx context.Context, arg UpdateTaskDatesParams
 		arg.UpdatedAt,
 		arg.ID,
 	)
+	return err
+}
+
+const updateTaskExternalRefs = `-- name: UpdateTaskExternalRefs :exec
+UPDATE tasks
+SET external_refs = ?, updated_at = ?
+WHERE id = ?
+`
+
+type UpdateTaskExternalRefsParams struct {
+	ExternalRefs string `json:"external_refs"`
+	UpdatedAt    string `json:"updated_at"`
+	ID           string `json:"id"`
+}
+
+func (q *Queries) UpdateTaskExternalRefs(ctx context.Context, arg UpdateTaskExternalRefsParams) error {
+	_, err := q.db.ExecContext(ctx, updateTaskExternalRefs, arg.ExternalRefs, arg.UpdatedAt, arg.ID)
 	return err
 }
 

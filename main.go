@@ -9,6 +9,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -25,11 +28,13 @@ import (
 const (
 	appName             = "task-app"
 	displayName         = "Task App"
-	mainWindowWidth     = 880
-	mainWindowHeight    = 680
+	mainWindowWidth     = 954
+	mainWindowHeight    = 535
 	mainWindowMinWidth  = 760
 	mainWindowMinHeight = 480
 	panelWidth          = 320
+	captureWindowWidth  = 460
+	captureWindowHeight = 78
 )
 
 //go:embed all:frontend/dist
@@ -110,8 +115,12 @@ func runGUI() error {
 			}
 		}()
 	})
-
 	var mainWindow *application.WebviewWindow
+	var captureWindow *application.WebviewWindow
+	var captureMu sync.Mutex
+	var captureOnly atomic.Bool
+	var uiReady atomic.Bool
+	var startOnce sync.Once
 
 	app := application.New(application.Options{
 		Name:        displayName,
@@ -129,7 +138,7 @@ func runGUI() error {
 			UniqueID:      "local.task-app",
 			EncryptionKey: key,
 			OnSecondInstanceLaunch: func(data application.SecondInstanceData) {
-				handleLaunchArgs(data.Args, mainWindow)
+				showApp(mainWindow, &captureWindow, &captureMu, &captureOnly)
 			},
 		},
 	})
@@ -142,15 +151,103 @@ func runGUI() error {
 		MinWidth:         mainWindowMinWidth,
 		MinHeight:        mainWindowMinHeight,
 		URL:              "/",
+		Hidden:           true,
 		BackgroundColour: application.NewRGB(10, 10, 10),
 	})
 	hideOnClose(mainWindow)
+	mainWindow.Hide()
 
-	app.Event.OnApplicationEvent(events.Common.ApplicationLaunchedWithUrl, func(_ *application.ApplicationEvent) {
-		showMain(mainWindow)
+	ensureCapture := func() *application.WebviewWindow {
+		captureMu.Lock()
+		defer captureMu.Unlock()
+		if captureWindow != nil {
+			return captureWindow
+		}
+		window := app.Window.NewWithOptions(application.WebviewWindowOptions{
+			Name:             "capture",
+			Title:            "Quick capture",
+			Width:            captureWindowWidth,
+			Height:           captureWindowHeight,
+			MinWidth:         captureWindowWidth,
+			MinHeight:        captureWindowHeight,
+			MaxWidth:         captureWindowWidth,
+			MaxHeight:        140,
+			URL:              "/#/capture",
+			Hidden:           true,
+			AlwaysOnTop:      true,
+			DisableResize:    true,
+			BackgroundColour: application.NewRGB(10, 10, 10),
+		})
+		window.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
+			if captureOnly.Load() {
+				window.Hide()
+				e.Cancel()
+			}
+		})
+		window.RegisterHook(events.Common.WindowShow, func(_ *application.WindowEvent) {
+			if !captureOnly.Load() {
+				window.Hide()
+			}
+		})
+		captureWindow = window
+		return captureWindow
+	}
+	svc.SetShowMain(func() {
+		application.InvokeAsync(func() {
+			showApp(mainWindow, &captureWindow, &captureMu, &captureOnly)
+		})
+	})
+
+	app.Event.OnApplicationEvent(events.Common.ApplicationLaunchedWithUrl, func(event *application.ApplicationEvent) {
+		url := ""
+		if event != nil && event.Context() != nil {
+			url = event.Context().URL()
+		}
+		if !isCaptureURL(url) {
+			return
+		}
+		if !uiReady.Load() {
+			showCaptureOnly(mainWindow, ensureCapture, &captureOnly)
+			return
+		}
+		showApp(mainWindow, &captureWindow, &captureMu, &captureOnly)
+	})
+	startWhenReady := func() {
+		startOnce.Do(func() {
+			go func() {
+				time.Sleep(800 * time.Millisecond)
+				application.InvokeAsync(func() {
+					if captureOnly.Load() {
+						showCaptureOnly(mainWindow, ensureCapture, &captureOnly)
+					} else {
+						showApp(mainWindow, &captureWindow, &captureMu, &captureOnly)
+					}
+					uiReady.Store(true)
+				})
+			}()
+		})
+	}
+	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(_ *application.ApplicationEvent) {
+		startWhenReady()
+	})
+	app.Event.OnApplicationEvent(events.Mac.ApplicationDidFinishLaunching, func(_ *application.ApplicationEvent) {
+		startWhenReady()
 	})
 	app.Event.OnApplicationEvent(events.Mac.ApplicationShouldHandleReopen, func(_ *application.ApplicationEvent) {
-		showMain(mainWindow)
+		if captureOnly.Load() {
+			showCaptureOnly(mainWindow, ensureCapture, &captureOnly)
+		} else {
+			showApp(mainWindow, &captureWindow, &captureMu, &captureOnly)
+		}
+		application.InvokeAsync(func() {
+			if captureOnly.Load() {
+				if mainWindow != nil {
+					mainWindow.Hide()
+				}
+				return
+			}
+			closeCapture(&captureWindow, &captureMu)
+		})
 	})
 
 	tray := app.SystemTray.New()
@@ -158,10 +255,14 @@ func runGUI() error {
 	tray.SetTemplateIcon(trayIcon)
 	tray.SetTooltip(displayName)
 	menu := app.NewMenu()
-	menu.Add("Show").OnClick(func(_ *application.Context) { showMain(mainWindow) })
+	menu.Add("Show").OnClick(func(_ *application.Context) {
+		showApp(mainWindow, &captureWindow, &captureMu, &captureOnly)
+	})
 	menu.Add("Quit").OnClick(func(_ *application.Context) { app.Quit() })
 	tray.SetMenu(menu)
-	tray.OnClick(func() { showMain(mainWindow) })
+	tray.OnClick(func() {
+		showApp(mainWindow, &captureWindow, &captureMu, &captureOnly)
+	})
 
 	server, err := ipc.Listen(paths.SocketFile, func(req ipc.Request) ipc.Response {
 		if req.Op != "add" {
@@ -174,7 +275,7 @@ func runGUI() error {
 			return ipc.Response{OK: false, Error: err.Error()}
 		}
 		application.InvokeAsync(func() {
-			showMain(mainWindow)
+			showApp(mainWindow, &captureWindow, &captureMu, &captureOnly)
 		})
 		return ipc.Response{OK: true, ID: capture.ID}
 	})
@@ -211,12 +312,36 @@ func showWindow(window *application.WebviewWindow) {
 	window.Focus()
 }
 
-func showMain(mainWindow *application.WebviewWindow) {
+func showApp(mainWindow *application.WebviewWindow, captureWindow **application.WebviewWindow, captureMu *sync.Mutex, captureOnly *atomic.Bool) {
+	captureOnly.Store(false)
+	closeCapture(captureWindow, captureMu)
 	showWindow(mainWindow)
 }
 
-func handleLaunchArgs(_ []string, mainWindow *application.WebviewWindow) {
-	showMain(mainWindow)
+func showCaptureOnly(mainWindow *application.WebviewWindow, ensureCapture func() *application.WebviewWindow, captureOnly *atomic.Bool) {
+	captureOnly.Store(true)
+	if mainWindow != nil {
+		mainWindow.Hide()
+	}
+	showWindow(ensureCapture())
+}
+
+func closeCapture(captureWindow **application.WebviewWindow, captureMu *sync.Mutex) {
+	captureMu.Lock()
+	window := *captureWindow
+	*captureWindow = nil
+	captureMu.Unlock()
+	if window != nil {
+		window.Close()
+	}
+}
+
+func isCaptureURL(raw string) bool {
+	return strings.Contains(strings.ToLower(raw), "taskapp://capture")
+}
+
+func widgetOpensCapture(coldStart bool) bool {
+	return coldStart
 }
 
 func extractTrainScripts(dir string) error {

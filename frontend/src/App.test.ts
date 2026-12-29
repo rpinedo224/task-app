@@ -8,6 +8,8 @@ vi.mock("@wailsio/runtime", () => ({
   },
   Window: {
     Hide: async () => {},
+    Show: async () => {},
+    Get: () => ({ Show: async () => {} }),
     Size: async () => ({ width: 880, height: 680 }),
     Position: async () => ({ x: 100, y: 100 }),
     GetScreen: async () => ({ WorkArea: { X: 0, Y: 0, Width: 1728, Height: 1117 } }),
@@ -38,6 +40,7 @@ vi.mock("../bindings/task-app/internal/service", () => ({
     CalendarStatus: async () => ({ supported: false, status: "unsupported", calendars: [], selected_id: "", default_id: "" }),
     RequestCalendarAccess: async () => ({ supported: false, status: "unsupported", calendars: [], selected_id: "", default_id: "" }),
     SetCalendarID: async () => ({ supported: false, status: "unsupported", calendars: [], selected_id: "", default_id: "" }),
+    ShowMain: async () => {},
   },
 }));
 
@@ -57,7 +60,9 @@ describe("App", () => {
   it("shows the capture view for the capture hash", () => {
     window.location.hash = "#/capture";
     render(App);
-    expect(screen.getByPlaceholderText("Quick capture")).toBeInTheDocument();
+    expect(screen.getByRole("textbox")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Capture" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Go to app" })).toBeInTheDocument();
     expect(screen.queryByRole("heading")).toBeNull();
   });
 });

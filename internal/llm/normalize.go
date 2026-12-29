@@ -361,7 +361,8 @@ func hasTimeWord(text string) bool {
 			return true
 		}
 	}
-	return clockPhrase.MatchString(lower)
+	_, ok := ResolveClockSpan(text)
+	return ok
 }
 
 func coversMost(raw, quote string) bool {

@@ -4,7 +4,7 @@
   import { TaskService } from "../bindings/task-app/internal/service";
   import type { Capture, Task, TaskState } from "../bindings/task-app/internal/store/sqlcdb/models";
   import { fitTextarea } from "./fitTextarea";
-  import { dayLabel, localDay, localToday, shiftDay, visibleOnDay } from "./day";
+  import { addHour, clockValue, dayLabel, localDay, localToday, shiftDay, stampWithTime, timeRangeLabel, visibleOnDay } from "./day";
   import Calendar from "./Calendar.svelte";
   import PencilIcon from "./PencilIcon.svelte";
   import TrashIcon from "./TrashIcon.svelte";
@@ -47,12 +47,16 @@
   let draftTag = $state("");
   let draftStart = $state("");
   let draftEnd = $state("");
+  let draftStartTime = $state("");
+  let draftEndTime = $state("");
   let draftDescription = $state("");
   let originTitle = $state("");
   let originState = $state("");
   let originTags = $state<string[]>([]);
   let originStart = $state("");
   let originEnd = $state("");
+  let originStartTime = $state("");
+  let originEndTime = $state("");
   let originDescription = $state("");
   let confirmID = $state("");
   let confirmKind = $state<ConfirmKind>("task");
@@ -97,6 +101,8 @@
         draftState !== originState ||
         draftStart !== originStart ||
         draftEnd !== originEnd ||
+        draftStartTime !== originStartTime ||
+        draftEndTime !== originEndTime ||
         draftDescription !== originDescription ||
         draftTags.join("\0") !== originTags.join("\0")),
   );
@@ -287,12 +293,16 @@
     const days = taskDay(task);
     draftStart = days.start;
     draftEnd = days.end;
+    draftStartTime = task.starts_at.Valid ? clockValue(task.starts_at.String) : "";
+    draftEndTime = task.due_at.Valid ? clockValue(task.due_at.String) : "";
     draftDescription = task.description || task.raw_input;
     originTitle = draftTitle;
     originState = draftState;
     originTags = [...draftTags];
     originStart = draftStart;
     originEnd = draftEnd;
+    originStartTime = draftStartTime;
+    originEndTime = draftEndTime;
     originDescription = draftDescription;
     editorCalendar = false;
     rangeAnchor = "";
@@ -301,7 +311,6 @@
 
   async function openStates() {
     if (blocked()) return;
-    menuOpen = false;
     addingState = false;
     renamingID = "";
     await revealPanel("states");
@@ -309,7 +318,6 @@
 
   async function openCalendar() {
     if (blocked()) return;
-    menuOpen = false;
     await revealPanel("calendar");
     await loadCalendar(true);
   }
@@ -367,14 +375,21 @@
       error = "End date is before start date";
       return;
     }
+    if (draftStart === draftEnd && draftStartTime && draftEndTime && draftEndTime < draftStartTime) {
+      error = "End time is before start time";
+      return;
+    }
+    const startsAt = draftStart === draftEnd ? stampWithTime(draftStart, draftStartTime) : draftStart;
+    const dueAt =
+      draftStart === draftEnd ? stampWithTime(draftEnd || draftStart, draftEndTime || draftStartTime) : draftEnd || draftStart;
     try {
       await TaskService.UpdateTask({
         id: editingID,
         title,
         category: "",
         priority: "",
-        due_at: draftEnd || draftStart,
-        starts_at: draftStart,
+        due_at: dueAt,
+        starts_at: startsAt,
         description: draftDescription,
         state_id: draftState,
         tags: draftTags,
@@ -411,8 +426,18 @@
     }
     draftStart = rangeAnchor;
     draftEnd = day;
+    if (draftStart !== draftEnd) {
+      draftStartTime = "";
+      draftEndTime = "";
+    }
     rangeAnchor = "";
     editorCalendar = false;
+  }
+
+  function changeStartTime(value: string) {
+    draftStartTime = value;
+    if (value && !draftEndTime) draftEndTime = addHour(value);
+    if (!value) draftEndTime = "";
   }
 
   async function requestDelete(task: Task) {
@@ -684,6 +709,12 @@
           spellcheck="true"
           rows="3"
           oninput={resizeInput}
+          onkeydown={(event) => {
+            if (event.key === "Enter" && !event.shiftKey) {
+              event.preventDefault();
+              void capture();
+            }
+          }}
         ></textarea>
         <button type="submit" disabled={busy || input.trim() === ""}>Capture</button>
       </form>
@@ -721,7 +752,10 @@
       {/if}
     </div>
   </section>
-  <section class="tasks" bind:this={tasksPane}>
+  <section class={{ tasks: true, dimmed: menuOpen }} bind:this={tasksPane}>
+    {#if menuOpen}
+      <button type="button" class="tasks-dim" aria-label="Close menu" onclick={() => (menuOpen = false)}></button>
+    {/if}
     <div class="tasks-head">
       <div class="toolbar">
         <span></span>
@@ -766,6 +800,9 @@
                     {/if}
                   </span>
                   <span class="title">{parent.title}</span>
+                  {#if timeRangeLabel(parent.starts_at.Valid ? parent.starts_at.String : "", parent.due_at.Valid ? parent.due_at.String : "")}
+                    <span class="time">{timeRangeLabel(parent.starts_at.String, parent.due_at.Valid ? parent.due_at.String : "")}</span>
+                  {/if}
                   <button class="icon" type="button" aria-label="Edit task" onclick={() => void openTask(parent)}><PencilIcon /></button>
                   <button class="icon" type="button" aria-label="Delete task" onclick={() => void requestDelete(parent)}><TrashIcon /></button>
                 </li>
@@ -780,6 +817,9 @@
                       {/if}
                     </span>
                     <span class="title">{child.title}</span>
+                    {#if timeRangeLabel(child.starts_at.Valid ? child.starts_at.String : "", child.due_at.Valid ? child.due_at.String : "")}
+                      <span class="time">{timeRangeLabel(child.starts_at.String, child.due_at.Valid ? child.due_at.String : "")}</span>
+                    {/if}
                     <button class="icon" type="button" aria-label="Edit task" onclick={() => void openTask(child)}><PencilIcon /></button>
                     <button class="icon" type="button" aria-label="Delete task" onclick={() => void requestDelete(child)}><TrashIcon /></button>
                   </li>
@@ -801,6 +841,9 @@
                         {/if}
                       </span>
                       <span class="title">{child.title}</span>
+                      {#if timeRangeLabel(child.starts_at.Valid ? child.starts_at.String : "", child.due_at.Valid ? child.due_at.String : "")}
+                        <span class="time">{timeRangeLabel(child.starts_at.String, child.due_at.Valid ? child.due_at.String : "")}</span>
+                      {/if}
                       <button class="icon" type="button" aria-label="Edit task" onclick={() => void openTask(child)}><PencilIcon /></button>
                       <button class="icon" type="button" aria-label="Delete task" onclick={() => void requestDelete(child)}><TrashIcon /></button>
                     </li>
@@ -863,6 +906,29 @@
             {/if}
           {/if}
         </div>
+        {#if draftStart === draftEnd}
+          <div class="times">
+            <label>
+              Start time
+              <input
+                type="time"
+                aria-label="Start time"
+                value={draftStartTime}
+                disabled={tasks.find((task) => task.id === editingID)?.parent_task_id.Valid}
+                oninput={(event) => changeStartTime((event.currentTarget as HTMLInputElement).value)}
+              />
+            </label>
+            <label>
+              End time
+              <input
+                type="time"
+                aria-label="End time"
+                bind:value={draftEndTime}
+                disabled={tasks.find((task) => task.id === editingID)?.parent_task_id.Valid}
+              />
+            </label>
+          </div>
+        {/if}
         <label>
           Description
           <textarea bind:value={draftDescription} rows="6"></textarea>
@@ -1007,8 +1073,14 @@
   {#if menuOpen}
     <button type="button" class="menu-scrim" aria-label="Close menu" onclick={() => (menuOpen = false)}></button>
     <nav class="menu-sheet" aria-label="App menu">
-      <button type="button" onclick={() => void openStates()}>Edit states</button>
-      <button type="button" onclick={() => void openCalendar()}>Calendar</button>
+      <div class="menu-head">
+        <button type="button" class="icon" aria-label="Close menu" onclick={() => (menuOpen = false)}>
+          <XMarkIcon />
+        </button>
+        <span>Menu</span>
+      </div>
+      <button type="button" class="menu-item" onclick={() => void openStates()}>Edit states</button>
+      <button type="button" class="menu-item" onclick={() => void openCalendar()}>Calendar</button>
     </nav>
   {/if}
   {#if confirmID}
@@ -1063,7 +1135,7 @@
   .compose {
     display: flex;
     flex-direction: column;
-    padding: 1.1rem 1.15rem 1.15rem;
+    padding: 2.6rem 1.15rem 1.15rem;
     overflow: hidden;
     overscroll-behavior: none;
     border-right: 1px solid var(--border);
@@ -1071,32 +1143,63 @@
   .menu-btn {
     position: absolute;
     top: 0.85rem;
-    right: 0.9rem;
+    left: 0.9rem;
     z-index: 4;
   }
   .menu-scrim {
     position: absolute;
-    inset: 0;
+    top: 0;
+    bottom: 0;
+    left: 220px;
+    width: 100px;
     z-index: 5;
     border: 0;
-    background: rgb(10 10 10 / 0.35);
+    padding: 0;
+    background: transparent;
+  }
+  .tasks-dim {
+    position: absolute;
+    inset: 0;
+    z-index: 4;
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: rgb(10 10 10 / 0.45);
+    cursor: pointer;
   }
   .menu-sheet {
     position: absolute;
     top: 0;
-    right: 0;
+    left: 0;
     z-index: 6;
     display: flex;
     flex-direction: column;
-    gap: 0.35rem;
+    gap: 0.55rem;
     width: 220px;
     height: 100%;
-    padding: 3rem 1rem 1rem;
+    padding: 0.85rem 1rem 1rem;
     background: var(--surface);
-    border-left: 1px solid var(--border);
+    border-right: 1px solid var(--border);
   }
-  .menu-sheet button {
+  .menu-head {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-bottom: 0.4rem;
+    font-size: var(--font-heading);
+    font-weight: 600;
+  }
+  .menu-item {
+    border: 0;
+    background: transparent;
+    color: var(--text);
+    font-size: var(--font-title);
+    font-weight: 700;
     text-align: left;
+    padding: 0.2rem 0;
+    cursor: pointer;
   }
   .muted {
     color: var(--muted);
@@ -1160,7 +1263,7 @@
     border-radius: 6px;
     background: rgb(245 245 245 / 0.08);
     color: var(--text);
-    font-size: 0.82rem;
+    font-size: var(--font-meta);
   }
   button:disabled {
     opacity: 0.4;
@@ -1171,10 +1274,11 @@
     overflow: hidden;
     padding: 0;
     background: var(--bg);
+    position: relative;
   }
   .tasks-head {
     flex: none;
-    padding: 1.1rem 2.6rem 0.55rem 1.2rem;
+    padding: 1.1rem 1.2rem 0.55rem;
     background: var(--bg);
   }
   .tasks-body {
@@ -1237,6 +1341,10 @@
     justify-content: space-between;
     margin-bottom: 0.6rem;
   }
+  .states-title span {
+    font-size: var(--font-heading);
+    font-weight: 600;
+  }
   .state-row.dragging {
     opacity: 0.45;
   }
@@ -1250,7 +1358,7 @@
     min-width: 7.5rem;
     border: 0;
     background: transparent;
-    font-size: 0.95rem;
+    font-size: var(--font-body);
     text-align: center;
   }
   .date-field {
@@ -1261,7 +1369,7 @@
     border-radius: 8px;
     background: var(--surface);
     color: var(--text);
-    font-size: 0.95rem;
+    font-size: var(--font-body);
     text-align: left;
   }
   .popover {
@@ -1277,7 +1385,8 @@
     background: transparent;
     padding: 0.35rem 0;
     color: var(--text);
-    font-size: 1.2rem;
+    font-size: var(--font-heading);
+    font-weight: 600;
   }
   ul {
     list-style: none;
@@ -1304,7 +1413,12 @@
     border: 0;
     background: transparent;
     text-align: left;
-    font-size: 1rem;
+    font-size: var(--font-title);
+  }
+  .time {
+    color: var(--muted);
+    font-size: var(--font-meta);
+    white-space: nowrap;
   }
   .icon,
   .handle {
@@ -1323,17 +1437,30 @@
   }
   .queue,
   .recent,
-  .dates {
+  .dates,
+  .times {
     display: flex;
     flex-direction: column;
     gap: 0.4rem;
     color: var(--muted);
-    font-size: 0.82rem;
+    font-size: var(--font-meta);
+  }
+  .times {
+    gap: 0.7rem;
+  }
+  .times input {
+    padding: 0.55rem 0.7rem;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--surface);
+    color: var(--text);
+    font-size: var(--font-body);
   }
   .queue > span,
   .recent > span {
     color: var(--text);
-    font-size: 1.2rem;
+    font-size: var(--font-heading);
+    font-weight: 600;
   }
   .queue-item p,
   .recent p,
@@ -1347,7 +1474,7 @@
     flex-direction: column;
     gap: 0.35rem;
     color: var(--muted);
-    font-size: 0.82rem;
+    font-size: var(--font-meta);
   }
   .scrim {
     position: absolute;
@@ -1382,6 +1509,6 @@
   .error {
     margin: 0;
     color: var(--muted);
-    font-size: 0.82rem;
+    font-size: var(--font-meta);
   }
 </style>

@@ -69,13 +69,117 @@ static const char *calendarSnapshotJSON(void) {
 		return strdup(json.UTF8String);
 	}
 }
+
+static NSDate *parseStamp(const char *value) {
+	if (value == NULL) {
+		return nil;
+	}
+	NSString *text = [NSString stringWithUTF8String:value];
+	NSISO8601DateFormatter *iso = [[NSISO8601DateFormatter alloc] init];
+	iso.formatOptions = NSISO8601DateFormatWithInternetDateTime;
+	NSDate *stamp = [iso dateFromString:text];
+	if (stamp != nil) {
+		return stamp;
+	}
+	NSDateFormatter *local = [[NSDateFormatter alloc] init];
+	local.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+	local.timeZone = [NSTimeZone localTimeZone];
+	if (text.length > 10) {
+		local.dateFormat = @"yyyy-MM-dd'T'HH:mm:ss";
+		stamp = [local dateFromString:text];
+		if (stamp != nil) {
+			return stamp;
+		}
+	}
+	local.dateFormat = @"yyyy-MM-dd";
+	return [local dateFromString:text];
+}
+
+static const char *upsertCalendarEvent(const char *eventID, const char *calendarID, const char *title, const char *notes, const char *start, const char *end, int allDay) {
+	@autoreleasepool {
+		EKEventStore *store = calendarStore();
+		EKAuthorizationStatus status = [EKEventStore authorizationStatusForEntityType:EKEntityTypeEvent];
+		if (status != EKAuthorizationStatusFullAccess && status != EKAuthorizationStatusWriteOnly) {
+			return NULL;
+		}
+		EKEvent *event = nil;
+		if (eventID != NULL && eventID[0] != '\0') {
+			event = [store eventWithIdentifier:[NSString stringWithUTF8String:eventID]];
+		}
+		if (event == nil) {
+			event = [EKEvent eventWithEventStore:store];
+		}
+		EKCalendar *calendar = nil;
+		if (calendarID != NULL && calendarID[0] != '\0') {
+			calendar = [store calendarWithIdentifier:[NSString stringWithUTF8String:calendarID]];
+		}
+		if (calendar == nil) {
+			calendar = store.defaultCalendarForNewEvents;
+		}
+		if (calendar == nil) {
+			return NULL;
+		}
+		NSDate *startDate = parseStamp(start);
+		NSDate *endDate = parseStamp(end);
+		if (startDate == nil) {
+			return NULL;
+		}
+		if (endDate == nil) {
+			endDate = startDate;
+		}
+		event.calendar = calendar;
+		event.title = title == NULL ? @"" : [NSString stringWithUTF8String:title];
+		event.notes = notes == NULL ? @"" : [NSString stringWithUTF8String:notes];
+		event.allDay = allDay ? YES : NO;
+		if (allDay) {
+			NSCalendar *gregorian = [NSCalendar currentCalendar];
+			NSDate *startDay = [gregorian startOfDayForDate:startDate];
+			NSDate *endDay = [gregorian startOfDayForDate:endDate];
+			event.startDate = startDay;
+			event.endDate = endDay;
+		} else {
+			event.startDate = startDate;
+			event.endDate = [endDate compare:startDate] == NSOrderedDescending ? endDate : [startDate dateByAddingTimeInterval:3600];
+		}
+		NSError *error = nil;
+		if (![store saveEvent:event span:EKSpanThisEvent commit:YES error:&error]) {
+			return NULL;
+		}
+		if (event.eventIdentifier == nil) {
+			return NULL;
+		}
+		return strdup(event.eventIdentifier.UTF8String);
+	}
+}
+
+static int deleteCalendarEvent(const char *eventID) {
+	@autoreleasepool {
+		if (eventID == NULL || eventID[0] == '\0') {
+			return 1;
+		}
+		EKEventStore *store = calendarStore();
+		EKAuthorizationStatus status = [EKEventStore authorizationStatusForEntityType:EKEntityTypeEvent];
+		if (status != EKAuthorizationStatusFullAccess && status != EKAuthorizationStatusWriteOnly) {
+			return 0;
+		}
+		EKEvent *event = [store eventWithIdentifier:[NSString stringWithUTF8String:eventID]];
+		if (event == nil) {
+			return 1;
+		}
+		NSError *error = nil;
+		return [store removeEvent:event span:EKSpanThisEvent commit:YES error:&error] ? 1 : 0;
+	}
+}
 */
 import "C"
 
 import (
 	"encoding/json"
+	"errors"
 	"unsafe"
 )
+
+var errCalendarWrite = errors.New("calendar write failed")
 
 type calendarNative struct {
 	Status    int            `json:"status"`
@@ -118,6 +222,40 @@ func calendarAccessFromNative(native calendarNative) CalendarAccess {
 		Calendars: native.Calendars,
 		DefaultID: native.DefaultID,
 	}
+}
+
+func UpsertCalendarEvent(event CalendarEvent) (string, error) {
+	cID := C.CString(event.ID)
+	cCal := C.CString(event.CalendarID)
+	cTitle := C.CString(event.Title)
+	cNotes := C.CString(event.Notes)
+	cStart := C.CString(event.Start)
+	cEnd := C.CString(event.End)
+	defer C.free(unsafe.Pointer(cID))
+	defer C.free(unsafe.Pointer(cCal))
+	defer C.free(unsafe.Pointer(cTitle))
+	defer C.free(unsafe.Pointer(cNotes))
+	defer C.free(unsafe.Pointer(cStart))
+	defer C.free(unsafe.Pointer(cEnd))
+	allDay := 0
+	if event.AllDay {
+		allDay = 1
+	}
+	cOut := C.upsertCalendarEvent(cID, cCal, cTitle, cNotes, cStart, cEnd, C.int(allDay))
+	if cOut == nil {
+		return "", errCalendarWrite
+	}
+	defer C.free(unsafe.Pointer(cOut))
+	return C.GoString(cOut), nil
+}
+
+func DeleteCalendarEvent(id string) error {
+	cID := C.CString(id)
+	defer C.free(unsafe.Pointer(cID))
+	if C.deleteCalendarEvent(cID) == 0 {
+		return errCalendarWrite
+	}
+	return nil
 }
 
 func calendarStatusName(status int) string {

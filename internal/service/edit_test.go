@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -60,5 +61,36 @@ func TestUpdateTaskMarksCaptureEdited(t *testing.T) {
 	}
 	if got.UserEdited != 1 {
 		t.Fatalf("user_edited = %d", got.UserEdited)
+	}
+}
+
+func TestUpdateTaskSetsAndClearsClockTimes(t *testing.T) {
+	svc := openService(t)
+	unpack(t, svc, "call dentist")
+	task := waitForTitle(t, svc, "call dentist")
+	day := time.Now().Format("2006-01-02")
+	start := day + "T15:00:00"
+	end := day + "T16:00:00"
+	updated, err := svc.UpdateTask(context.Background(), TaskEdit{
+		ID: task.ID, Title: task.Title, StartsAt: &start, DueAt: &end, Description: task.Description, StateID: task.StateID.String,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(updated.StartsAt.String, "T15:00:00") {
+		t.Fatalf("starts_at = %q, want 15:00", updated.StartsAt.String)
+	}
+	if !strings.Contains(updated.DueAt.String, "T16:00:00") {
+		t.Fatalf("due_at = %q, want 16:00", updated.DueAt.String)
+	}
+
+	cleared, err := svc.UpdateTask(context.Background(), TaskEdit{
+		ID: task.ID, Title: task.Title, StartsAt: &day, DueAt: &day, Description: task.Description, StateID: task.StateID.String,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(cleared.StartsAt.String, "T") || strings.Contains(cleared.DueAt.String, "T") {
+		t.Fatalf("cleared stamps = %q %q", cleared.StartsAt.String, cleared.DueAt.String)
 	}
 }

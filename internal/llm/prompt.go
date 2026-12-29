@@ -14,6 +14,7 @@ Copy source_quote verbatim from the user's text.
 Each source_quote must include that action's verb and original wording.
 If one sentence has two actions, use a separate quote for each action.
 Put only that action's date or time wording in time_phrase, exactly as written.
+Keep clock times such as 3pm or 15:30 in time_phrase.
 If there is no date or time, use an empty time_phrase.
 A leading date such as tomorrow: applies to later actions unless they have their own date.
 Do not put two different dates in one task.
@@ -37,6 +38,8 @@ func FewShotMessages() []promptMessage {
 		{Role: "assistant", Content: `{"tasks":[{"title":"Buy milk","category":"Inbox","priority":"normal","time_phrase":"tomorrow","source_quote":"buy milk tomorrow"},{"title":"Call the pharmacy","category":"Inbox","priority":"normal","time_phrase":"","source_quote":"call the pharmacy"}]}`},
 		{Role: "user", Content: UserPrompt("tomorrow: gym in the morning, groceries after work", "normal", []string{"Inbox"})},
 		{Role: "assistant", Content: `{"tasks":[{"title":"Go to the gym","category":"Inbox","priority":"normal","time_phrase":"tomorrow","source_quote":"gym in the morning"},{"title":"Buy groceries","category":"Inbox","priority":"normal","time_phrase":"tomorrow","source_quote":"groceries after work"}]}`},
+		{Role: "user", Content: UserPrompt("call the dentist tomorrow at 3pm", "normal", []string{"Inbox"})},
+		{Role: "assistant", Content: `{"tasks":[{"title":"Call the dentist","category":"Inbox","priority":"normal","time_phrase":"tomorrow at 3pm","source_quote":"call the dentist tomorrow at 3pm"}]}`},
 		{Role: "user", Content: UserPrompt("fix the bike. first check the tire pressure then oil the chain", "normal", []string{"Inbox"})},
 		{Role: "assistant", Content: `{"tasks":[{"title":"Fix the bike","category":"Inbox","priority":"normal","time_phrase":"","source_quote":"fix the bike","subtasks":[{"title":"Check tire pressure","category":"Inbox","priority":"normal","time_phrase":"","source_quote":"check the tire pressure"},{"title":"Oil the chain","category":"Inbox","priority":"normal","time_phrase":"","source_quote":"oil the chain"}]}]}`},
 		{Role: "user", Content: UserPrompt("the kitchen is a mess. unload the dishwasher", "normal", []string{"Inbox"})},

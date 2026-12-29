@@ -7,8 +7,18 @@ type CalendarInfo struct {
 }
 
 type CalendarAccess struct {
-	Supported  bool           `json:"supported"`
-	Status     string         `json:"status"`
-	Calendars  []CalendarInfo `json:"calendars"`
-	DefaultID  string         `json:"default_id"`
+	Supported bool           `json:"supported"`
+	Status    string         `json:"status"`
+	Calendars []CalendarInfo `json:"calendars"`
+	DefaultID string         `json:"default_id"`
+}
+
+type CalendarEvent struct {
+	ID          string
+	Title       string
+	Notes       string
+	CalendarID  string
+	Start       string
+	End         string
+	AllDay      bool
 }

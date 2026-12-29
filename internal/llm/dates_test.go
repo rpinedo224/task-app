@@ -69,6 +69,26 @@ func TestNaturalLanguageDeadlineWindows(t *testing.T) {
 	}
 }
 
+func TestResolveTasksKeepsClockTimes(t *testing.T) {
+	now := time.Date(2026, 12, 25, 9, 0, 0, 0, time.Local)
+	tasks := []ParsedTask{{
+		Title: "Call the dentist", TimePhrase: "tomorrow at 3pm", SourceQuote: "call the dentist tomorrow at 3pm",
+	}}
+	if err := ResolveTasks(tasks, now); err != nil {
+		t.Fatal(err)
+	}
+	if tasks[0].StartsAt == nil || *tasks[0].StartsAt == "2026-12-26" {
+		t.Fatalf("start = %#v", tasks[0].StartsAt)
+	}
+	stamp, err := time.Parse(time.RFC3339, *tasks[0].StartsAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stamp.Hour() != 15 || stamp.Minute() != 0 {
+		t.Fatalf("clock = %s", stamp)
+	}
+}
+
 func TestVisibleOnDay(t *testing.T) {
 	if !VisibleOnDay("2026-12-23", "2026-12-23", "", "2026-12-25", "2026-12-25", false) {
 		t.Fatal("expected overdue carry")

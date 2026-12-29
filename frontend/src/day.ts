@@ -5,6 +5,60 @@ export function localToday(now = new Date()): string {
   return `${year}-${month}-${day}`;
 }
 
+export function clockValue(value: string): string {
+  const stamp = parseStamp(value);
+  if (!stamp) return "";
+  return `${String(stamp.getHours()).padStart(2, "0")}:${String(stamp.getMinutes()).padStart(2, "0")}`;
+}
+
+export function stampWithTime(day: string, clock: string): string {
+  const cleanDay = day.trim();
+  const cleanClock = clock.trim();
+  if (!cleanDay) return "";
+  if (!/^\d{2}:\d{2}$/.test(cleanClock)) return cleanDay;
+  return `${cleanDay}T${cleanClock}:00`;
+}
+
+export function addHour(clock: string): string {
+  const match = clock.trim().match(/^(\d{2}):(\d{2})$/);
+  if (!match) return "";
+  const hour = (Number(match[1]) + 1) % 24;
+  return `${String(hour).padStart(2, "0")}:${match[2]}`;
+}
+
+export function timeLabel(value: string): string {
+  const stamp = parseStamp(value);
+  if (!stamp) return "";
+  return stamp.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+}
+
+export function timeRangeLabel(start: string, end: string): string {
+  const from = timeLabel(start);
+  if (!from) return "";
+  const to = timeLabel(end);
+  if (to && to !== from) return `${from} – ${to}`;
+  return from;
+}
+
+function parseStamp(value: string): Date | null {
+  const clean = value.trim();
+  if (!clean || /^\d{4}-\d{2}-\d{2}$/.test(clean)) return null;
+  const local = clean.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?$/);
+  if (local) {
+    return new Date(
+      Number(local[1]),
+      Number(local[2]) - 1,
+      Number(local[3]),
+      Number(local[4]),
+      Number(local[5]),
+      Number(local[6] ?? "0"),
+    );
+  }
+  const stamp = new Date(clean);
+  if (Number.isNaN(stamp.getTime())) return null;
+  return stamp;
+}
+
 export function localDay(value: string, now = new Date()): string {
   const clean = value.trim();
   if (!clean) return "";
