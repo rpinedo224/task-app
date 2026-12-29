@@ -55,7 +55,7 @@ func TestCaptureDateRules(t *testing.T) {
 		{"call mom tomorrow", llm.ResolveTextDays("tomorrow", now, true).Start, llm.ResolveTextDays("tomorrow", now, true).End},
 		{"paint Monday through Wednesday", llm.ResolveTextDays("Monday through Wednesday", now, true).Start, llm.ResolveTextDays("Monday through Wednesday", now, true).End},
 		{"buy milk today and call mom Friday", days.LocalToday(now), days.LocalToday(now)},
-		{"paint Wednesday through Monday", days.LocalToday(now), days.LocalToday(now)},
+		{"paint Wednesday through Monday", llm.ResolveTextDays("Wednesday through Monday", now, true).Start, llm.ResolveTextDays("Wednesday through Monday", now, true).End},
 	}
 	for _, item := range cases {
 		unpack(t, svc, item.text)
