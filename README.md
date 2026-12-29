@@ -15,7 +15,7 @@ cd task-app
 `./run install` installs user-local Go and Node if needed, builds the app,
 installs it, downloads the runtime and model, and opens Task App.
 
-On macOS the app is installed to `~/Applications/task-app.app`.
+On macOS the app is installed to `~/Applications/Task App.app`.
 On Linux the binary is installed to `~/.local/bin/task-app`.
 
 If `~/.local/bin` is not on your PATH:
@@ -27,7 +27,7 @@ export PATH="$HOME/.local/bin:$PATH"
 Daily use:
 
 ```bash
-open ~/Applications/task-app.app
+open "$HOME/Applications/Task App.app"
 task-app add "buy coffee beans"
 ```
 
@@ -79,7 +79,7 @@ choose. Subtasks do not create calendar events. Event notes are left empty.
 
 ## Widget
 
-The default install skips the macOS widget. The app works without it.
+The default install skips the macOS widget unless it is already installed. The app works without it.
 
 To enable the widget:
 

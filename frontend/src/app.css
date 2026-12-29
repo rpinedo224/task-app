@@ -39,6 +39,8 @@ html.capture body,
 html.capture #app {
   min-width: 0;
   min-height: 0;
+  background: var(--bg);
+  color: var(--text);
 }
 
 button,

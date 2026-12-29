@@ -1,12 +1,17 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { Window } from "@wailsio/runtime";
+  import { Events, Window } from "@wailsio/runtime";
   import { TaskService } from "../bindings/task-app/internal/service";
 
   let input = $state("");
   let error = $state("");
   let busy = $state(false);
-  let field: HTMLInputElement | undefined = $state();
+  let field: HTMLTextAreaElement | undefined = $state();
+
+  function focusField() {
+    field?.focus();
+    field?.select();
+  }
 
   async function hide() {
     input = "";
@@ -35,17 +40,27 @@
 
   onMount(() => {
     document.documentElement.classList.add("capture");
-    field?.focus();
+    void Window.SetBackgroundColour(10, 10, 10, 255);
+    focusField();
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
         void hide();
       }
     };
+    const onShow = () => {
+      focusField();
+    };
     window.addEventListener("keydown", onKey);
+    window.addEventListener("focus", onShow);
+    const offFocus = Events.On("common:WindowFocus", onShow);
+    const offShow = Events.On("common:WindowShow", onShow);
     return () => {
       document.documentElement.classList.remove("capture");
       window.removeEventListener("keydown", onKey);
+      window.removeEventListener("focus", onShow);
+      offFocus();
+      offShow();
     };
   });
 </script>
@@ -57,14 +72,24 @@
       void capture();
     }}
   >
-    <input
+    <textarea
       bind:this={field}
       bind:value={input}
       maxlength="4000"
       autocomplete="off"
-    />
-    <button type="submit" disabled={busy || input.trim() === ""}>Capture</button>
-    <button type="button" onclick={() => void goToApp()}>Go to app</button>
+      spellcheck="true"
+      rows="2"
+      onkeydown={(event) => {
+        if (event.key === "Enter" && !event.shiftKey) {
+          event.preventDefault();
+          void capture();
+        }
+      }}
+    ></textarea>
+    <div class="actions">
+      <button type="submit" disabled={busy || input.trim() === ""}>Capture</button>
+      <button type="button" onclick={() => void goToApp()}>Go to app</button>
+    </div>
   </form>
   {#if error}
     <p>{error}</p>
@@ -75,31 +100,38 @@
   main {
     display: flex;
     flex-direction: column;
-    justify-content: center;
+    justify-content: flex-end;
     height: 100%;
-    padding: 0.7rem 0.8rem;
+    padding: 2.6rem 1.15rem 1.15rem;
+    background: var(--bg);
   }
   form {
     display: flex;
-    align-items: center;
-    gap: 0.45rem;
+    flex-direction: column;
+    gap: 0.55rem;
   }
-  input {
-    flex: 1;
-    min-width: 0;
-    padding: 0.45rem 0.6rem;
+  textarea {
+    width: 100%;
+    min-height: 3.4rem;
+    padding: 0.55rem 0.7rem;
     border: 1px solid var(--border);
     border-radius: 8px;
     background: var(--surface);
     color: inherit;
-    font-size: var(--font-body);
+    resize: none;
+    line-height: 1.4;
   }
-  input:focus {
+  textarea:focus {
     outline: 1px solid var(--text);
     outline-offset: 1px;
   }
+  .actions {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+  }
   button {
-    padding: 0.4rem 0.65rem;
+    padding: 0.32rem 0.7rem;
     border: 1px solid rgb(245 245 245 / 0.18);
     border-radius: 6px;
     background: rgb(245 245 245 / 0.08);

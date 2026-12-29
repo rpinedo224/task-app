@@ -3,11 +3,11 @@
 version: '3'
 
 info:
-  companyName: "task-app"
+  companyName: "Task App"
   productName: "Task App"
   productIdentifier: "local.task-app"
   description: "Local task capture"
-  copyright: "(c) 2026, task-app"
+  copyright: "(c) 2026, Task App"
   comments: "Local task app"
   version: "0.1.0"
 

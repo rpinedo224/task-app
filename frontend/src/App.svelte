@@ -4,6 +4,9 @@
   import MainView from "./MainView.svelte";
 
   let hash = $state(window.location.hash);
+  if (window.location.hash === "#/capture" || window.location.hash.startsWith("#/capture")) {
+    document.documentElement.classList.add("capture");
+  }
 
   onMount(() => {
     const onHash = () => {

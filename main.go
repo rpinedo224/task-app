@@ -35,7 +35,7 @@ const (
 	mainWindowMinHeight = 480
 	panelWidth          = 320
 	captureWindowWidth  = 460
-	captureWindowHeight = 78
+	captureWindowHeight = 156
 )
 
 //go:embed all:frontend/dist
@@ -128,6 +128,8 @@ func runGUI() error {
 	var captureWindow *application.WebviewWindow
 	var captureMu sync.Mutex
 	var captureOnly atomic.Bool
+	var captureReady atomic.Bool
+	var capturePending atomic.Bool
 	var uiReady atomic.Bool
 	var startOnce sync.Once
 
@@ -180,22 +182,36 @@ func runGUI() error {
 			MinWidth:         captureWindowWidth,
 			MinHeight:        captureWindowHeight,
 			MaxWidth:         captureWindowWidth,
-			MaxHeight:        140,
+			MaxHeight:        168,
 			URL:              "/#/capture",
 			Hidden:           true,
 			AlwaysOnTop:      true,
 			DisableResize:    true,
 			BackgroundColour: application.NewRGB(10, 10, 10),
+			Mac: application.MacWindow{
+				TitleBar: application.MacTitleBar{
+					AppearsTransparent: true,
+					HideTitle:          true,
+					FullSizeContent:    true,
+				},
+			},
 		})
 		window.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
-			if captureOnly.Load() {
-				window.Hide()
-				e.Cancel()
-			}
+			window.Hide()
+			e.Cancel()
 		})
 		window.RegisterHook(events.Common.WindowShow, func(_ *application.WindowEvent) {
 			if !captureOnly.Load() {
 				window.Hide()
+				return
+			}
+			window.Focus()
+			window.ExecJS(`document.querySelector("textarea")?.focus()`)
+		})
+		window.OnWindowEvent(events.Common.WindowRuntimeReady, func(_ *application.WindowEvent) {
+			captureReady.Store(true)
+			if capturePending.Swap(false) && captureOnly.Load() {
+				showWindow(window)
 			}
 		})
 		captureWindow = window
@@ -216,7 +232,7 @@ func runGUI() error {
 			return
 		}
 		if !uiReady.Load() {
-			showCaptureOnly(mainWindow, ensureCapture, &captureOnly)
+			showCaptureOnly(mainWindow, ensureCapture, &captureOnly, &captureReady, &capturePending)
 			return
 		}
 		showApp(mainWindow, &captureWindow, &captureMu, &captureOnly)
@@ -227,7 +243,7 @@ func runGUI() error {
 				time.Sleep(800 * time.Millisecond)
 				application.InvokeAsync(func() {
 					if captureOnly.Load() {
-						showCaptureOnly(mainWindow, ensureCapture, &captureOnly)
+						showCaptureOnly(mainWindow, ensureCapture, &captureOnly, &captureReady, &capturePending)
 					} else {
 						showApp(mainWindow, &captureWindow, &captureMu, &captureOnly)
 					}
@@ -237,14 +253,16 @@ func runGUI() error {
 		})
 	}
 	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(_ *application.ApplicationEvent) {
+		ensureCapture()
 		startWhenReady()
 	})
 	app.Event.OnApplicationEvent(events.Mac.ApplicationDidFinishLaunching, func(_ *application.ApplicationEvent) {
+		ensureCapture()
 		startWhenReady()
 	})
 	app.Event.OnApplicationEvent(events.Mac.ApplicationShouldHandleReopen, func(_ *application.ApplicationEvent) {
 		if captureOnly.Load() {
-			showCaptureOnly(mainWindow, ensureCapture, &captureOnly)
+			showCaptureOnly(mainWindow, ensureCapture, &captureOnly, &captureReady, &capturePending)
 		} else {
 			showApp(mainWindow, &captureWindow, &captureMu, &captureOnly)
 		}
@@ -327,21 +345,34 @@ func showApp(mainWindow *application.WebviewWindow, captureWindow **application.
 	showWindow(mainWindow)
 }
 
-func showCaptureOnly(mainWindow *application.WebviewWindow, ensureCapture func() *application.WebviewWindow, captureOnly *atomic.Bool) {
+func showCaptureOnly(mainWindow *application.WebviewWindow, ensureCapture func() *application.WebviewWindow, captureOnly *atomic.Bool, captureReady *atomic.Bool, capturePending *atomic.Bool) {
 	captureOnly.Store(true)
 	if mainWindow != nil {
 		mainWindow.Hide()
 	}
-	showWindow(ensureCapture())
+	window := ensureCapture()
+	if captureReady.Load() {
+		showWindow(window)
+		return
+	}
+	capturePending.Store(true)
+	go func() {
+		time.Sleep(450 * time.Millisecond)
+		application.InvokeAsync(func() {
+			if capturePending.Swap(false) && captureOnly.Load() {
+				captureReady.Store(true)
+				showWindow(window)
+			}
+		})
+	}()
 }
 
 func closeCapture(captureWindow **application.WebviewWindow, captureMu *sync.Mutex) {
 	captureMu.Lock()
 	window := *captureWindow
-	*captureWindow = nil
 	captureMu.Unlock()
 	if window != nil {
-		window.Close()
+		window.Hide()
 	}
 }
 

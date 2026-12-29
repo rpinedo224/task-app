@@ -18,6 +18,10 @@ if [[ -z "$IDENTITY" || "$IDENTITY" == "-" ]]; then
   echo "task-app: skipping widget; a signing identity is required" >&2
   exit 0
 fi
+CERT_TEAM="$(security find-certificate -c "$IDENTITY" -p 2>/dev/null | openssl x509 -noout -subject 2>/dev/null | sed -n 's/.*OU=\([^,\/]*\).*/\1/p')"
+if [[ -n "$CERT_TEAM" ]]; then
+  TEAM_ID="$CERT_TEAM"
+fi
 
 SDK="$(xcrun --sdk macosx --show-sdk-path)"
 APPEX="$APP/Contents/PlugIns/TaskAppWidget.appex"

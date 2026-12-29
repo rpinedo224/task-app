@@ -306,6 +306,7 @@ cmd_dev() {
 }
 
 cmd_build() {
+  recover_widget_signing
   bootstrap
   ensure_project
   frontend_install
@@ -321,7 +322,9 @@ cmd_build() {
 
 setup_runtime() {
   local bin=""
-  if [[ "$(os_name)" == "darwin" && -x "${HOME}/Applications/task-app.app/Contents/MacOS/task-app" ]]; then
+  if [[ "$(os_name)" == "darwin" && -x "${HOME}/Applications/Task App.app/Contents/MacOS/task-app" ]]; then
+    bin="${HOME}/Applications/Task App.app/Contents/MacOS/task-app"
+  elif [[ "$(os_name)" == "darwin" && -x "${HOME}/Applications/task-app.app/Contents/MacOS/task-app" ]]; then
     bin="${HOME}/Applications/task-app.app/Contents/MacOS/task-app"
   elif [[ -x "${LOCAL_BIN}/task-app" ]]; then
     bin="${LOCAL_BIN}/task-app"
@@ -336,8 +339,10 @@ setup_runtime() {
 
 stop_running_app() {
   if [[ "$(os_name)" == "darwin" ]]; then
+    osascript -e 'tell application "Task App" to quit' >/dev/null 2>&1 || true
     osascript -e 'tell application "task-app" to quit' >/dev/null 2>&1 || true
   fi
+  pkill -f '/Task App.app/Contents/MacOS/task-app' >/dev/null 2>&1 || true
   pkill -f '/task-app.app/Contents/MacOS/task-app' >/dev/null 2>&1 || true
   pkill -x task-app >/dev/null 2>&1 || true
   sleep 0.4
@@ -350,32 +355,67 @@ path_has_local_bin() {
   esac
 }
 
+recover_widget_signing() {
+  [[ "$(os_name)" == "darwin" ]] || return 0
+  local installed="${HOME}/Applications/Task App.app"
+  if [[ ! -d "$installed" ]]; then
+    installed="${HOME}/Applications/task-app.app"
+  fi
+  local team_file="${installed}/Contents/Resources/team-id"
+  if [[ -z "${TASK_APP_TEAM_ID:-}" && -f "$team_file" ]]; then
+    TASK_APP_TEAM_ID="$(tr -d '[:space:]' < "$team_file")"
+    export TASK_APP_TEAM_ID
+  fi
+  if [[ -z "${TASK_APP_TEAM_ID:-}" && -d "${installed}/Contents/PlugIns/TaskAppWidget.appex" ]]; then
+    TASK_APP_TEAM_ID="$(codesign -dv "${installed}" 2>&1 | awk -F= '/TeamIdentifier=/{print $2; exit}')"
+    if [[ "$TASK_APP_TEAM_ID" == "not set" ]]; then
+      TASK_APP_TEAM_ID=""
+    fi
+    export TASK_APP_TEAM_ID
+  fi
+  if [[ -n "${TASK_APP_TEAM_ID:-}" && -z "${TASK_APP_SIGN_IDENTITY:-}" ]]; then
+    TASK_APP_SIGN_IDENTITY="$(security find-identity -v -p codesigning | awk -F'"' '/Apple Development|Developer ID Application/{print $2; exit}')"
+    export TASK_APP_SIGN_IDENTITY
+  fi
+  if [[ -n "${TASK_APP_SIGN_IDENTITY:-}" ]]; then
+    local cert_team
+    cert_team="$(security find-certificate -c "$TASK_APP_SIGN_IDENTITY" -p 2>/dev/null | openssl x509 -noout -subject 2>/dev/null | sed -n 's/.*OU=\([^,\/]*\).*/\1/p')"
+    if [[ -n "$cert_team" ]]; then
+      TASK_APP_TEAM_ID="$cert_team"
+      export TASK_APP_TEAM_ID
+    fi
+  fi
+}
+
 launch_installed_app() {
   if [[ "$(os_name)" == "darwin" ]]; then
-    open "${HOME}/Applications/task-app.app"
+    open "${HOME}/Applications/Task App.app"
   else
     nohup "${LOCAL_BIN}/task-app" >/dev/null 2>&1 &
   fi
 }
 
 cmd_install() {
+  recover_widget_signing
   cmd_build
   stop_running_app
   mkdir -p "${LOCAL_BIN}"
   if [[ "$(os_name)" == "darwin" ]]; then
     mkdir -p "${HOME}/Applications"
-    rm -rf "${HOME}/Applications/task-app.app"
-    cp -R bin/task-app.app "${HOME}/Applications/task-app.app"
-    codesign --force --deep -s - "${HOME}/Applications/task-app.app"
-    bash macos/widget/build.sh "${HOME}/Applications/task-app.app"
-    /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "${HOME}/Applications/task-app.app" >/dev/null 2>&1 || true
-    if [[ -d "${HOME}/Applications/task-app.app/Contents/PlugIns/TaskAppWidget.appex" ]]; then
-      pluginkit -a "${HOME}/Applications/task-app.app/Contents/PlugIns/TaskAppWidget.appex" >/dev/null 2>&1 || true
+    rm -rf "${HOME}/Applications/task-app.app" "${HOME}/Applications/Task App.app"
+    cp -R bin/task-app.app "${HOME}/Applications/Task App.app"
+    codesign --force --deep -s - "${HOME}/Applications/Task App.app"
+    bash macos/widget/build.sh "${HOME}/Applications/Task App.app"
+    /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "${HOME}/Applications/Task App.app" >/dev/null 2>&1 || true
+    if [[ -d "${HOME}/Applications/Task App.app/Contents/PlugIns/TaskAppWidget.appex" ]]; then
+      pluginkit -a "${HOME}/Applications/Task App.app/Contents/PlugIns/TaskAppWidget.appex" >/dev/null 2>&1 || true
       killall TaskAppWidget >/dev/null 2>&1 || true
     fi
-    touch "${HOME}/Applications/task-app.app"
-    ln -sfn "${HOME}/Applications/task-app.app/Contents/MacOS/task-app" "${LOCAL_BIN}/task-app"
-    log "installed ${HOME}/Applications/task-app.app"
+    touch "${HOME}/Applications/Task App.app"
+    ln -sfn "${HOME}/Applications/Task App.app/Contents/MacOS/task-app" "${LOCAL_BIN}/task-app"
+    /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$ROOT/bin/task-app.app" >/dev/null 2>&1 || true
+    rm -rf "$ROOT/bin/task-app.app"
+    log "installed ${HOME}/Applications/Task App.app"
   else
     local bin=""
     if [[ -x bin/task-app ]]; then
@@ -390,7 +430,7 @@ cmd_install() {
     cat > "${HOME}/.local/share/applications/task-app.desktop" <<EOF
 [Desktop Entry]
 Type=Application
-Name=task-app
+Name=Task App
 Comment=Local task capture
 Exec=${LOCAL_BIN}/task-app
 Terminal=false
@@ -401,8 +441,8 @@ EOF
 
   setup_runtime
   launch_installed_app
-  if [[ "$(os_name)" == "darwin" && -x "${HOME}/Applications/task-app.app/Contents/MacOS/reload-widget" ]]; then
-    "${HOME}/Applications/task-app.app/Contents/MacOS/reload-widget" >/dev/null 2>&1 || true
+  if [[ "$(os_name)" == "darwin" && -x "${HOME}/Applications/Task App.app/Contents/MacOS/reload-widget" ]]; then
+    "${HOME}/Applications/Task App.app/Contents/MacOS/reload-widget" >/dev/null 2>&1 || true
   fi
   llm_status
   log "opened task-app"
@@ -437,7 +477,7 @@ cmd_uninstall() {
   pkill -f 'llama-server' >/dev/null 2>&1 || true
   rm -f "${LOCAL_BIN}/task-app"
   if [[ "$(os_name)" == "darwin" ]]; then
-    rm -rf "${HOME}/Applications/task-app.app"
+    rm -rf "${HOME}/Applications/task-app.app" "${HOME}/Applications/Task App.app"
   else
     rm -f "${HOME}/.local/share/applications/task-app.desktop"
   fi
@@ -460,7 +500,7 @@ usage: ./run [install|dev|build|test|doctor|status|uninstall]
   ./run install    build, install, download the local AI runtime and model, and open Task App
   ./run            show this help
   ./run dev        live development app
-  ./run build      production binary / task-app.app
+  ./run build      production binary / Task App.app
   ./run test       generate, vet, race tests, frontend check
   ./run doctor     verify the local Wails toolchain
   ./run status     report runtime and model readiness

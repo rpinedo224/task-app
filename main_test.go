@@ -18,7 +18,7 @@ func TestMainWindowMinimumFitsLayout(t *testing.T) {
 	if mainWindowWidth != 954 || mainWindowHeight != 535 {
 		t.Fatalf("default size = %dx%d, want 954x535", mainWindowWidth, mainWindowHeight)
 	}
-	if captureWindowWidth > 480 || captureWindowHeight > 96 {
+	if captureWindowWidth > 480 || captureWindowHeight > 168 {
 		t.Fatalf("capture size = %dx%d, want a compact window", captureWindowWidth, captureWindowHeight)
 	}
 }
