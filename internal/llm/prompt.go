@@ -3,15 +3,18 @@ package llm
 const SystemPrompt = `Extract distinct concrete action items from the user's text.
 Return JSON only.
 The user may paste a messy unformatted 1-3 sentence plan.
-Split distinct actions into separate sibling tasks.
-Two actions joined by and, then, or a comma are sibling tasks, not subtasks.
-Use subtasks only when the text clearly describes steps of one parent task, such as first/then steps or a parent followed by a colon list.
+Split unrelated errands into separate sibling tasks.
+Keep independent errands as siblings, such as buy milk and call the pharmacy.
+Use subtasks when one parent action has parts, steps, a checklist, a colon list, or several discussion topics.
+Nest parts under that parent for first/then steps, including-lists, numbered or bulleted steps, a parent sentence followed by its parts, and calls or meetings that list topics with to discuss, to cover, to review, or about.
+If one action is done in order to discuss several topics, keep that action as the parent and make each topic a subtask.
+Do not nest two unrelated errands just because they share a sentence.
 Do not repeat the parent title as a subtask.
 Rewrite each title as a short verb-first todo, not the raw sentence.
 Every title must start with a verb.
 Keep the original action verb from the user's text.
 Copy source_quote verbatim from the user's text.
-Each source_quote must include that action's verb and original wording.
+Each source_quote must include that action's original wording.
 If one sentence has two actions, use a separate quote for each action.
 Put only that action's date or time wording in time_phrase, exactly as written.
 Keep clock times such as 3pm or 15:30 in time_phrase.
@@ -52,6 +55,14 @@ func FewShotMessages() []promptMessage {
 		{Role: "assistant", Content: `{"tasks":[{"title":"Clean the garage","category":"Inbox","priority":"normal","time_phrase":"this Saturday","source_quote":"this Saturday clean the garage"}]}`},
 		{Role: "user", Content: UserPrompt("renew passport. first get photos then mail the form", "normal", []string{"Inbox"})},
 		{Role: "assistant", Content: `{"tasks":[{"title":"Renew passport","category":"Inbox","priority":"normal","time_phrase":"","source_quote":"renew passport","subtasks":[{"title":"Get photos","category":"Inbox","priority":"normal","time_phrase":"","source_quote":"get photos"},{"title":"Mail the form","category":"Inbox","priority":"normal","time_phrase":"","source_quote":"mail the form"}]}]}`},
+		{Role: "user", Content: UserPrompt("pack for the trip: passport, charger, meds", "normal", []string{"Inbox"})},
+		{Role: "assistant", Content: `{"tasks":[{"title":"Pack for the trip","category":"Inbox","priority":"normal","time_phrase":"","source_quote":"pack for the trip","subtasks":[{"title":"Pack passport","category":"Inbox","priority":"normal","time_phrase":"","source_quote":"passport"},{"title":"Pack charger","category":"Inbox","priority":"normal","time_phrase":"","source_quote":"charger"},{"title":"Pack meds","category":"Inbox","priority":"normal","time_phrase":"","source_quote":"meds"}]}]}`},
+		{Role: "user", Content: UserPrompt("clean the kitchen including counters and the sink", "normal", []string{"Inbox"})},
+		{Role: "assistant", Content: `{"tasks":[{"title":"Clean the kitchen","category":"Inbox","priority":"normal","time_phrase":"","source_quote":"clean the kitchen","subtasks":[{"title":"Wipe counters","category":"Inbox","priority":"normal","time_phrase":"","source_quote":"counters"},{"title":"Clean the sink","category":"Inbox","priority":"normal","time_phrase":"","source_quote":"the sink"}]}]}`},
+		{Role: "user", Content: UserPrompt("get ready for the interview. print resume, pick outfit, charge laptop", "normal", []string{"Inbox"})},
+		{Role: "assistant", Content: `{"tasks":[{"title":"Get ready for the interview","category":"Inbox","priority":"normal","time_phrase":"","source_quote":"get ready for the interview","subtasks":[{"title":"Print resume","category":"Inbox","priority":"normal","time_phrase":"","source_quote":"print resume"},{"title":"Pick outfit","category":"Inbox","priority":"normal","time_phrase":"","source_quote":"pick outfit"},{"title":"Charge laptop","category":"Inbox","priority":"normal","time_phrase":"","source_quote":"charge laptop"}]}]}`},
+		{Role: "user", Content: UserPrompt("I want to call grandpa back at 4PM tomorrow to discuss storage and rent rates", "normal", []string{"Inbox"})},
+		{Role: "assistant", Content: `{"tasks":[{"title":"Call grandpa","category":"Inbox","priority":"normal","time_phrase":"4PM tomorrow","source_quote":"call grandpa back at 4PM tomorrow","subtasks":[{"title":"Discuss storage","category":"Inbox","priority":"normal","time_phrase":"","source_quote":"storage"},{"title":"Discuss rent rates","category":"Inbox","priority":"normal","time_phrase":"","source_quote":"rent rates"}]}]}`},
 	}
 }
 

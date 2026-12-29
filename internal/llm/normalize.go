@@ -8,11 +8,13 @@ import (
 
 func Normalize(raw string, tasks []ParsedTask) []ParsedTask {
 	tasks = dropDuplicateSubtasks(tasks)
-	if !looksLikeSteps(raw) {
+	switch {
+	case looksLikeParentParts(raw):
+		tasks = nestParentParts(raw, tasks)
+		tasks = expandParentParts(raw, tasks)
+		tasks = recoverParentParts(raw, tasks)
+	case looksLikeIndependentSiblings(raw):
 		tasks = promoteSiblingSubtasks(tasks)
-	} else {
-		tasks = nestStepTasks(raw, tasks)
-		tasks = recoverStepParent(raw, tasks)
 	}
 	scope := leadingDateScope(raw)
 	if scope == "" {
@@ -59,12 +61,8 @@ func promoteSiblingSubtasks(tasks []ParsedTask) []ParsedTask {
 	return out
 }
 
-func nestStepTasks(raw string, tasks []ParsedTask) []ParsedTask {
-	lower := strings.ToLower(raw)
-	if !strings.Contains(lower, "first ") && !strings.Contains(lower, "steps") {
-		return tasks
-	}
-	if len(tasks) < 2 {
+func nestParentParts(raw string, tasks []ParsedTask) []ParsedTask {
+	if !looksLikeParentParts(raw) || len(tasks) < 2 {
 		return tasks
 	}
 	for _, task := range tasks {
@@ -77,27 +75,67 @@ func nestStepTasks(raw string, tasks []ParsedTask) []ParsedTask {
 	return []ParsedTask{parent}
 }
 
+func expandParentParts(raw string, tasks []ParsedTask) []ParsedTask {
+	parentClause, children := splitParentParts(raw)
+	if parentClause == "" || len(children) < 2 {
+		return tasks
+	}
+	if len(tasks) != 1 {
+		return tasks
+	}
+	if len(tasks[0].Subtasks) >= len(children) {
+		return tasks
+	}
+	parent := tasks[0]
+	if !parentCoversClause(parent.Title, parentClause) && !parentTitleFits(parent.Title, parentClause) {
+		parent.Title = titleFromClause(parentClause)
+	}
+	if strings.TrimSpace(parent.SourceQuote) == "" || !strings.Contains(raw, parent.SourceQuote) {
+		parent.SourceQuote = parentClause
+	}
+	parent.Subtasks = make([]ParsedTask, 0, len(children))
+	for _, child := range children {
+		parent.Subtasks = append(parent.Subtasks, ParsedTask{
+			Title:       childTitle(raw, parentClause, child),
+			Category:    parent.Category,
+			Priority:    parent.Priority,
+			TimePhrase:  parent.TimePhrase,
+			SourceQuote: child,
+		})
+	}
+	return []ParsedTask{parent}
+}
+
 func stepDateScope(raw string) string {
-	lower := strings.ToLower(raw)
-	if !strings.Contains(lower, "first ") && !strings.Contains(lower, "steps") {
+	if !looksLikeParentParts(raw) {
 		return ""
 	}
 	if uniqueDays(findDays(raw, time.Now())) != 1 {
 		return ""
 	}
-	return dateSpan(raw)
+	span := dateSpan(raw)
+	if span != "" && len([]rune(span)) <= 32 {
+		return span
+	}
+	lower := strings.ToLower(raw)
+	for _, phrase := range []string{"tomorrow", "today", "tonight"} {
+		if strings.Contains(lower, phrase) {
+			return phrase
+		}
+	}
+	return span
 }
 
-func recoverStepParent(raw string, tasks []ParsedTask) []ParsedTask {
+func recoverParentParts(raw string, tasks []ParsedTask) []ParsedTask {
 	if len(tasks) != 1 || len(tasks[0].Subtasks) == 0 {
 		return tasks
 	}
-	clause := parentStepClause(raw)
+	clause := parentPartsClause(raw)
 	if clause == "" {
 		return tasks
 	}
 	parent := tasks[0]
-	if parentCoversClause(parent.Title, clause) {
+	if parentCoversClause(parent.Title, clause) || parentTitleFits(parent.Title, clause) {
 		return tasks
 	}
 	children := append([]ParsedTask{stripSubtasks(parent)}, parent.Subtasks...)
@@ -116,7 +154,11 @@ func stripSubtasks(task ParsedTask) ParsedTask {
 	return task
 }
 
-func parentStepClause(raw string) string {
+func parentPartsClause(raw string) string {
+	parent, _ := splitParentParts(raw)
+	if parent != "" {
+		return parent
+	}
 	lower := strings.ToLower(raw)
 	cut := len(raw)
 	for _, sep := range []string{". first ", " first ", ". steps:", " steps:"} {
@@ -128,6 +170,23 @@ func parentStepClause(raw string) string {
 		return ""
 	}
 	return strings.TrimSpace(strings.Trim(raw[:cut], " ."))
+}
+
+func parentTitleFits(title, clause string) bool {
+	if !hasActionVerb(title) {
+		return false
+	}
+	needles := contentWords(title)
+	if len(needles) == 0 {
+		return false
+	}
+	lower := strings.ToLower(clause)
+	for _, word := range needles {
+		if !strings.Contains(lower, word) {
+			return false
+		}
+	}
+	return true
 }
 
 func parentCoversClause(title, clause string) bool {
@@ -167,20 +226,279 @@ func titleFromClause(clause string) string {
 }
 
 func looksLikeSteps(raw string) bool {
+	return looksLikeParentParts(raw)
+}
+
+func looksLikeParentParts(raw string) bool {
 	lower := strings.ToLower(raw)
 	if strings.Contains(lower, "first ") || strings.Contains(lower, "steps") {
 		return true
 	}
+	parent, children := splitParentParts(raw)
+	return parent != "" && len(children) >= 2
+}
+
+func looksLikeIndependentSiblings(raw string) bool {
+	if looksLikeParentParts(raw) {
+		return false
+	}
+	clean := strings.TrimSpace(raw)
+	if clean == "" {
+		return false
+	}
+	if strings.Contains(clean, "\n") {
+		return true
+	}
+	lower := strings.ToLower(clean)
+	return strings.Contains(lower, " and ") || strings.Contains(lower, " then ") || strings.Count(clean, ",") >= 1
+}
+
+func splitParentParts(raw string) (string, []string) {
+	clean := strings.TrimSpace(raw)
+	if clean == "" {
+		return "", nil
+	}
+	if parent, children := splitBulletParts(clean); parent != "" {
+		return parent, children
+	}
+	if parent, children := splitPurposeParts(clean); parent != "" {
+		return parent, children
+	}
+	if parent, children := splitMarkerParts(clean, " including "); parent != "" {
+		return parent, children
+	}
+	if parent, children := splitMarkerParts(clean, " include "); parent != "" {
+		return parent, children
+	}
+	if parent, children := splitColonParts(clean); parent != "" {
+		return parent, children
+	}
+	return splitSentenceParts(clean)
+}
+
+func splitBulletParts(raw string) (string, []string) {
+	lines := splitLines(raw)
+	if len(lines) < 3 {
+		return "", nil
+	}
+	parent := strings.TrimSpace(strings.TrimRight(lines[0], ":"))
+	if parent == "" || (!hasActionVerb(parent) && !strings.HasSuffix(strings.TrimSpace(lines[0]), ":")) {
+		return "", nil
+	}
+	children := make([]string, 0, len(lines)-1)
+	for _, line := range lines[1:] {
+		if !isBulletLine(line) {
+			return "", nil
+		}
+		child := strings.TrimSpace(strings.TrimLeft(line, "-*•0123456789.) "))
+		if child == "" {
+			return "", nil
+		}
+		children = append(children, child)
+	}
+	if len(children) < 2 {
+		return "", nil
+	}
+	return parent, children
+}
+
+func isBulletLine(line string) bool {
+	trim := strings.TrimSpace(line)
+	if trim == "" {
+		return false
+	}
+	if strings.HasPrefix(trim, "-") || strings.HasPrefix(trim, "*") || strings.HasPrefix(trim, "•") {
+		return true
+	}
+	i := 0
+	for i < len(trim) && trim[i] >= '0' && trim[i] <= '9' {
+		i++
+	}
+	return i > 0 && i < len(trim) && (trim[i] == '.' || trim[i] == ')')
+}
+
+func splitColonParts(raw string) (string, []string) {
 	colon := strings.Index(raw, ":")
 	if colon <= 0 {
-		return false
+		return "", nil
 	}
 	prefix := strings.TrimSpace(raw[:colon])
 	rest := strings.TrimSpace(raw[colon+1:])
+	if prefix == "" || rest == "" {
+		return "", nil
+	}
 	if leadingDateScope(prefix) != "" && !hasActionVerb(prefix) {
+		return "", nil
+	}
+	if !hasActionVerb(prefix) && !strings.Contains(strings.ToLower(prefix), "ready") {
+		return "", nil
+	}
+	children := splitPartList(rest)
+	if len(children) < 2 {
+		return "", nil
+	}
+	return prefix, children
+}
+
+func splitPurposeParts(raw string) (string, []string) {
+	lower := strings.ToLower(raw)
+	markers := []struct {
+		text string
+		verb string
+	}{
+		{" to discuss ", "discuss"},
+		{" to cover ", "cover"},
+		{" to review ", "review"},
+		{" to talk about ", "discuss"},
+		{" about ", "discuss"},
+	}
+	for _, marker := range markers {
+		at := strings.Index(lower, marker.text)
+		if at <= 0 {
+			continue
+		}
+		parent := cleanParentClause(strings.TrimSpace(raw[:at]))
+		rest := strings.TrimSpace(raw[at+len(marker.text):])
+		if parent == "" || rest == "" || !hasActionVerb(parent) {
+			continue
+		}
+		children := splitPartList(rest)
+		if len(children) < 2 {
+			continue
+		}
+		return parent, children
+	}
+	return "", nil
+}
+
+func cleanParentClause(parent string) string {
+	clean := strings.TrimSpace(parent)
+	lower := strings.ToLower(clean)
+	for _, prefix := range []string{"i want to ", "i need to ", "i have to ", "need to ", "have to ", "please "} {
+		if strings.HasPrefix(lower, prefix) {
+			return strings.TrimSpace(clean[len(prefix):])
+		}
+	}
+	return clean
+}
+
+func splitMarkerParts(raw, marker string) (string, []string) {
+	lower := strings.ToLower(raw)
+	at := strings.Index(lower, marker)
+	if at <= 0 {
+		return "", nil
+	}
+	parent := strings.TrimSpace(raw[:at])
+	rest := strings.TrimSpace(raw[at+len(marker):])
+	if parent == "" || rest == "" || !hasActionVerb(parent) {
+		return "", nil
+	}
+	children := splitPartList(rest)
+	if len(children) < 2 {
+		return "", nil
+	}
+	return parent, children
+}
+
+func splitSentenceParts(raw string) (string, []string) {
+	cut := -1
+	for _, sep := range []string{". ", ".\n", "! ", "? "} {
+		if i := strings.Index(raw, sep); i > 0 && (cut < 0 || i < cut) {
+			cut = i
+		}
+	}
+	if cut <= 0 {
+		return "", nil
+	}
+	parent := strings.TrimSpace(raw[:cut])
+	rest := strings.TrimSpace(raw[cut+1:])
+	if parent == "" || rest == "" || !hasActionVerb(parent) {
+		return "", nil
+	}
+	lowerRest := strings.ToLower(rest)
+	if !strings.Contains(rest, ",") && !strings.Contains(lowerRest, " and ") && !strings.Contains(lowerRest, " then ") {
+		return "", nil
+	}
+	children := splitPartList(rest)
+	if len(children) < 2 {
+		return "", nil
+	}
+	return parent, children
+}
+
+func splitPartList(rest string) []string {
+	clean := strings.TrimSpace(rest)
+	if clean == "" {
+		return nil
+	}
+	normalized := strings.ReplaceAll(clean, " then ", ", ")
+	normalized = strings.ReplaceAll(normalized, " and ", ", ")
+	parts := strings.Split(normalized, ",")
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		child := strings.TrimSpace(strings.Trim(part, " .;"))
+		if strings.HasPrefix(strings.ToLower(child), "and ") {
+			child = strings.TrimSpace(child[4:])
+		}
+		if child == "" {
+			continue
+		}
+		if idx := strings.Index(strings.ToLower(clean), strings.ToLower(child)); idx >= 0 {
+			child = strings.TrimSpace(clean[idx : idx+len(child)])
+		}
+		out = append(out, child)
+	}
+	return out
+}
+
+func childTitle(raw, parent, child string) string {
+	clean := strings.TrimSpace(child)
+	if clean == "" {
+		return clean
+	}
+	if startsWithVerb(clean) {
+		return titleFromClause(clean)
+	}
+	if verb := purposeVerb(raw); verb != "" {
+		return titleFromClause(verb + " " + clean)
+	}
+	verb := firstVerb(parent)
+	if verb == "" {
+		verb = "Do"
+	}
+	return titleFromClause(verb + " " + clean)
+}
+
+func purposeVerb(raw string) string {
+	lower := strings.ToLower(raw)
+	switch {
+	case strings.Contains(lower, " to discuss ") || strings.Contains(lower, " to talk about ") || strings.Contains(lower, " about "):
+		return "Discuss"
+	case strings.Contains(lower, " to cover "):
+		return "Cover"
+	case strings.Contains(lower, " to review "):
+		return "Review"
+	default:
+		return ""
+	}
+}
+
+func startsWithVerb(text string) bool {
+	fields := strings.Fields(strings.ToLower(text))
+	if len(fields) == 0 {
 		return false
 	}
-	return strings.Count(rest, ",") >= 1 && hasActionVerb(prefix)
+	return isActionVerb(fields[0])
+}
+
+func firstVerb(text string) string {
+	for _, word := range strings.Fields(text) {
+		clean := strings.TrimFunc(word, func(r rune) bool { return !unicode.IsLetter(r) })
+		if isActionVerb(strings.ToLower(clean)) {
+			return titleFromClause(clean)
+		}
+	}
+	return ""
 }
 
 func normalizeTask(raw, scope string, multi bool, task *ParsedTask) {
@@ -438,10 +756,29 @@ func stopWord(word string) bool {
 
 func hasActionVerb(text string) bool {
 	lower := strings.ToLower(text)
-	for _, verb := range []string{"prep", "plan", "fix", "make", "do", "clean", "pack", "write", "build", "cook", "organize", "organise"} {
+	for _, verb := range actionVerbs() {
 		if containsWord(lower, verb) {
 			return true
 		}
 	}
 	return false
+}
+
+func isActionVerb(word string) bool {
+	for _, verb := range actionVerbs() {
+		if word == verb {
+			return true
+		}
+	}
+	return false
+}
+
+func actionVerbs() []string {
+	return []string{
+		"prep", "prepare", "plan", "fix", "make", "do", "clean", "pack", "write", "build", "cook",
+		"organize", "organise", "host", "ship", "launch", "renew", "get", "book", "buy", "finish",
+		"start", "handle", "sort", "print", "pick", "charge", "wipe", "mop", "call", "email",
+		"send", "check", "oil", "shut", "mail", "file", "pay", "order", "wash", "fold",
+		"discuss", "cover", "review", "talk", "meet", "open",
+	}
 }
