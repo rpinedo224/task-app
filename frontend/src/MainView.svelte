@@ -2,6 +2,7 @@
   import { onMount, tick } from "svelte";
   import { Events, Window } from "@wailsio/runtime";
   import { TaskService } from "../bindings/task-app/internal/service";
+  import type { CalendarSetup as ServiceCalendarSetup } from "../bindings/task-app/internal/service/models";
   import type { Capture, Task, TaskState } from "../bindings/task-app/internal/store/sqlcdb/models";
   import { fitTextarea } from "./fitTextarea";
   import { addHour, clockValue, dayLabel, localDay, localToday, shiftDay, stampWithTime, timeRangeLabel, visibleOnDay } from "./day";
@@ -325,11 +326,23 @@
     await loadCalendar(true);
   }
 
+  function applyCalendarSetup(setup: ServiceCalendarSetup) {
+    calendarSetup = {
+      supported: setup.supported,
+      status: setup.status,
+      calendars: setup.calendars ?? [],
+      selected_id: setup.selected_id,
+      default_id: setup.default_id,
+    };
+  }
+
   async function loadCalendar(request: boolean) {
     try {
-      calendarSetup = request
-        ? await TaskService.RequestCalendarAccess()
-        : await TaskService.CalendarStatus();
+      applyCalendarSetup(
+        request
+          ? await TaskService.RequestCalendarAccess()
+          : await TaskService.CalendarStatus(),
+      );
     } catch (err) {
       error = err instanceof Error ? err.message : String(err);
     }
@@ -337,7 +350,7 @@
 
   async function chooseCalendar(id: string) {
     try {
-      calendarSetup = await TaskService.SetCalendarID(id);
+      applyCalendarSetup(await TaskService.SetCalendarID(id));
     } catch (err) {
       error = err instanceof Error ? err.message : String(err);
     }
