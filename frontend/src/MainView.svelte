@@ -975,7 +975,7 @@
         {:else if calendarSetup.status === "denied" || calendarSetup.status === "restricted"}
           <p class="muted">Calendar access is off. Allow it in System Settings, then reopen this menu.</p>
         {:else if calendarSetup.status === "write_only"}
-          <p class="muted">Task App can add events, but needs full Calendar access to list calendars.</p>
+          <p class="muted">Task App needs full Calendar access to keep one event per task.</p>
           <button type="button" onclick={() => void loadCalendar(true)}>Allow calendar access</button>
         {:else if calendarSetup.status !== "full"}
           <p class="muted">Allow Calendar access so Task App can use your calendars.</p>

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"sync"
 	"time"
 
 	"task-app/internal/config"
@@ -18,14 +19,18 @@ type calendarRefs struct {
 }
 
 var (
-	calendarAccess = platform.CalendarSetup
-	upsertCalendar = platform.UpsertCalendarEvent
-	deleteCalendar = platform.DeleteCalendarEvent
+	calendarSyncMu     sync.Mutex
+	calendarAccess     = platform.CalendarSetup
+	upsertCalendar     = platform.UpsertCalendarEvent
+	deleteCalendarTask = platform.DeleteCalendarTaskEvents
 )
 
 func SyncCalendar(ctx context.Context, st *store.Store, configPath string) error {
+	calendarSyncMu.Lock()
+	defer calendarSyncMu.Unlock()
+
 	access := calendarAccess()
-	if !access.Supported || (access.Status != "full" && access.Status != "write_only") {
+	if !access.Supported || access.Status != "full" {
 		return nil
 	}
 	calendarID := access.DefaultID
@@ -46,20 +51,9 @@ func SyncCalendar(ctx context.Context, st *store.Store, configPath string) error
 	stamp := now.UTC().Format(time.RFC3339)
 	for _, task := range tasks {
 		refs := parseCalendarRefs(task.ExternalRefs)
-		if task.ParentTaskID.Valid {
+		if task.ParentTaskID.Valid || task.DeletedAt.Valid {
+			_ = deleteCalendarTask(task.ID, refs.EventKit)
 			if refs.EventKit != "" {
-				_ = deleteCalendar(refs.EventKit)
-				_ = st.WriteQ.UpdateTaskExternalRefs(ctx, sqlcdb.UpdateTaskExternalRefsParams{
-					ExternalRefs: "{}",
-					UpdatedAt:    stamp,
-					ID:           task.ID,
-				})
-			}
-			continue
-		}
-		if task.DeletedAt.Valid {
-			if refs.EventKit != "" {
-				_ = deleteCalendar(refs.EventKit)
 				_ = st.WriteQ.UpdateTaskExternalRefs(ctx, sqlcdb.UpdateTaskExternalRefsParams{
 					ExternalRefs: "{}",
 					UpdatedAt:    stamp,
@@ -114,6 +108,7 @@ func calendarEventFromTask(task sqlcdb.Task, calendarID string, now time.Time) p
 		end = endDay
 	}
 	return platform.CalendarEvent{
+		TaskID:     task.ID,
 		Title:      task.Title,
 		Notes:      "",
 		CalendarID: calendarID,

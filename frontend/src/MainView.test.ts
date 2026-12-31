@@ -201,6 +201,7 @@ describe("MainView", () => {
     expect(container.querySelector(".stack")).not.toBeNull();
     expect(container.querySelector(".tasks")).not.toBeNull();
     expect(screen.getByRole("button", { name: "Menu" })).toBeInTheDocument();
+    expect(screen.queryByText("task-app")).toBeNull();
     expect(screen.queryByRole("button", { name: "Edit states" })).toBeNull();
     expect(container.querySelector(".tasks .tasks-head .toolbar .daybar")).not.toBeNull();
     expect(container.querySelector(".tasks .tasks-body")).not.toBeNull();

@@ -49,6 +49,7 @@ describe("App", () => {
   afterEach(() => {
     cleanup();
     window.location.hash = "";
+    document.documentElement.classList.remove("capture");
   });
 
   it("shows the main split view by default", () => {
@@ -60,10 +61,21 @@ describe("App", () => {
 
   it("shows the capture view for the capture hash", () => {
     window.location.hash = "#/capture";
-    render(App);
-    expect(screen.getByRole("textbox")).toBeInTheDocument();
+    const { container } = render(App);
+    expect(document.documentElement.classList.contains("capture")).toBe(true);
+    expect(screen.getByRole("textbox").tagName).toBe("TEXTAREA");
     expect(screen.getByRole("button", { name: "Capture" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Go to app" })).toBeInTheDocument();
     expect(screen.queryByRole("heading")).toBeNull();
+    expect(container.querySelector(".compose")).toBeNull();
+    expect(container.querySelector(".tasks")).toBeNull();
+    expect(screen.queryByText("task-app")).toBeNull();
+  });
+
+  it("does not show quick capture controls in the main view", () => {
+    window.location.hash = "";
+    render(App);
+    expect(screen.queryByRole("button", { name: "Go to app" })).toBeNull();
+    expect(screen.queryByText("task-app")).toBeNull();
   });
 });

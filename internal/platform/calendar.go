@@ -14,11 +14,12 @@ type CalendarAccess struct {
 }
 
 type CalendarEvent struct {
-	ID          string
-	Title       string
-	Notes       string
-	CalendarID  string
-	Start       string
-	End         string
-	AllDay      bool
+	ID         string
+	TaskID     string
+	Title      string
+	Notes      string
+	CalendarID string
+	Start      string
+	End        string
+	AllDay     bool
 }

@@ -17,3 +17,7 @@ func UpsertCalendarEvent(event CalendarEvent) (string, error) {
 func DeleteCalendarEvent(id string) error {
 	return nil
 }
+
+func DeleteCalendarTaskEvents(taskID, eventID string) error {
+	return nil
+}
